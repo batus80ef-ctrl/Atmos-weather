@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Gemini Atmos</string>
+    <string name="title_activity_main">Gemini Atmos</string>
+    <string name="package_name">com.batu.geminiatmos</string>
+    <string name="custom_url_scheme">com.batu.geminiatmos</string>
+</resources>

@@ -1,0 +1,1093 @@
+/**
+ * @file app.js
+ * Main application orchestrator for ATMOS-CMD.
+ */
+
+import {
+  PRESET_LOCATIONS,
+  fetchMultiModelWeather,
+  searchLocations,
+  clamp
+} from './services/weatherService.js';
+import {
+  runAIForecastAnalysis,
+  SENTINEL_PRESET_RULES,
+  evaluateSentinelRules
+} from './engine/aiForecaster.js';
+import { findHistoricalClimateTwin } from './engine/historicalAnalog.js';
+import { analyzeRouteMeteorology } from './engine/routeMeteorology.js';
+import { computeCelestialState } from './engine/atmosphericPhysics.js';
+import { AtmosphereRenderer } from './visuals/AtmosphereRenderer.js';
+import { WindyRadarMap } from './visuals/WindyRadarMap.js';
+import { WhatIfSimulator } from './components/WhatIfSimulator.js';
+import { DashboardUI } from './ui/dashboard.js';
+import {
+  getNativeOrWebPosition,
+  registerAndroidBackButton,
+  initBarometerSensor
+} from './services/nativeBridge.js';
+import {
+  checkForOTAUpdate,
+  applyOTAUpdate,
+  getCurrentBuildNumber
+} from './services/otaUpdater.js';
+
+const SAVED_CITIES_KEY = 'atmos_liquid_saved_cities_v1';
+
+function loadInitialSavedCities() {
+  try {
+    const raw = localStorage.getItem(SAVED_CITIES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return PRESET_LOCATIONS.slice(0, 6).map((p) => ({
+    name: p.name,
+    latitude: p.latitude,
+    longitude: p.longitude,
+    elevation: p.elevation
+  }));
+}
+
+const state = {
+  location: { ...PRESET_LOCATIONS[0] },
+  customElevation: null,
+  bundle: null,
+  analysis: null,
+  routeReport: null,
+  routeContext: null,
+  routeOrigin: { lat: PRESET_LOCATIONS[0].latitude, lon: PRESET_LOCATIONS[0].longitude, name: PRESET_LOCATIONS[0].name },
+  routeDest: { lat: PRESET_LOCATIONS[1].latitude, lon: PRESET_LOCATIONS[1].longitude, name: PRESET_LOCATIONS[1].name },
+  routeIndex: 0,
+  routeDepartureMs: Date.now(),
+  routeVehicle: 'car',
+  analog: null,
+  timelineOffset: 0,
+  timelinePlaying: false,
+  timelineTimer: null,
+  ecoPaused: false,
+  activeTab: 'overview',
+  savedCities: loadInitialSavedCities(),
+  sentinelRules: SENTINEL_PRESET_RULES.map((r) => ({ ...r, thresholds: { ...r.thresholds } })),
+  matrixRows: [],
+  prevLocationSnap: null,
+  whatIfModified: false
+};
+
+function updateSimulationBanner() {
+  const banner = document.getElementById('sim-active-banner');
+  if (!banner) return;
+  const trueElev = Math.round(state.bundle?.elevation ?? 0);
+  const elevChanged = state.customElevation !== null && Math.abs(Math.round(state.customElevation) - trueElev) >= 15;
+  const simActive = Boolean(state.whatIfModified || elevChanged);
+  banner.classList.toggle('hidden', !simActive);
+}
+
+function pushModalHistory(modalId) {
+  try {
+    if (window.history?.state?.atmosModal !== modalId) {
+      window.history.pushState({ atmosModal: modalId }, '');
+    }
+  } catch {
+    // Ignore history API blocks on restricted schemes
+  }
+}
+
+function closeTopOverlayFromBack() {
+  const exportPop = document.getElementById('export-popover');
+  if (exportPop?.classList.contains('open')) {
+    exportPop.classList.remove('open');
+    return true;
+  }
+  const ptCard = document.getElementById('map-point-card');
+  if (ptCard?.classList.contains('open')) {
+    ui.renderMapPointCard(null);
+    if (radarMap) radarMap.inspectedPoint = null;
+    return true;
+  }
+  const wiDrawer = document.getElementById('whatif-drawer');
+  if (wiDrawer?.classList.contains('open')) {
+    wiDrawer.classList.remove('open');
+    wiDrawer.setAttribute('aria-hidden', 'true');
+    return true;
+  }
+  const citiesDrawer = document.getElementById('cities-drawer');
+  if (citiesDrawer?.classList.contains('open')) {
+    citiesDrawer.classList.remove('open');
+    citiesDrawer.setAttribute('aria-hidden', 'true');
+    return true;
+  }
+  return false;
+}
+
+const ui = new DashboardUI();
+let atmosphere = null;
+let radarMap = null;
+let whatIf = null;
+
+function formatSafeMarkdown(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+}
+
+function formatLocalDateTimeInput(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function updateMapLegend(layer) {
+  const titleEl = document.getElementById('map-legend-title');
+  const rangeEl = document.getElementById('map-legend-range');
+  const gradEl = document.getElementById('map-legend-gradient');
+  if (!titleEl || !rangeEl) return;
+  const lvl = radarMap ? radarMap.windLevel : '10m';
+  const windTitle = lvl === '500hPa' ? '500 hPa Jet (km/sa)' : lvl === '850hPa' ? '850 hPa Rüzgar (km/sa)' : '10m Rüzgar (km/sa)';
+  const windRange = lvl === '500hPa' ? '0 → 160+' : lvl === '850hPa' ? '0 → 100+' : '0 → 60+';
+  const map = {
+    radar: ['RainViewer dBZ / Yağış', 'Hafif → Sağanak → Dolu', 'linear-gradient(90deg, #38bdf8, #34d399, #facc15, #f97316, #d946ef)'],
+    wind: [windTitle, windRange, 'linear-gradient(90deg, #38bdf8, #34d399, #facc15, #f43f5e)'],
+    snow: ['Kar Örtüsü (cm)', '0.5 → 50+', 'linear-gradient(90deg, #93c5fd, #e0f2fe, #ffffff)'],
+    temp: ['Sıcaklık (°C)', '-15° → +30°', 'linear-gradient(90deg, #4f46e5, #38bdf8, #10b981, #facc15, #ef4444)']
+  };
+  const [t, r, g] = map[layer] || map.radar;
+  titleEl.textContent = t;
+  rangeEl.textContent = r;
+  if (gradEl && g) gradEl.style.background = g;
+}
+
+function jumpToTimelineOffset(offset) {
+  const clamped = clamp(offset, -6, 48);
+  state.timelineOffset = clamped;
+  const slider = document.getElementById('timeline-slider');
+  if (slider) slider.value = String(clamped);
+  syncVisualsAtOffset(clamped);
+}
+
+function renderSentinelPanel() {
+  if (!state.analysis) return;
+  const evaluated = evaluateSentinelRules(state.analysis, state.sentinelRules);
+  ui.renderSentinelAlerts(
+    evaluated,
+    (ruleId, enabled) => {
+      const target = state.sentinelRules.find((r) => r.id === ruleId);
+      if (target) target.enabled = enabled;
+      renderSentinelPanel();
+    },
+    (off) => jumpToTimelineOffset(off)
+  );
+}
+
+function updateSynopticDeltaDisplay(idx, isLocationChange = false) {
+  if (!state.analysis) return;
+  const ens = state.analysis.ensemble;
+  const sim = state.analysis.simRows[idx] || state.analysis.curSim;
+  const curT = ens.temperature_2m[idx];
+  const curP = ens.surface_pressure[idx];
+  const curPhase = sim.phase || 'Bilinmiyor';
+
+  if (isLocationChange && state.prevLocationSnap && state.prevLocationSnap.name !== state.location.name) {
+    const prev = state.prevLocationSnap;
+    const dT = curT - prev.tempC;
+    const dP = curP - prev.pressureHpa;
+    const tStr = `${dT >= 0 ? '+' : ''}${dT.toFixed(1)}°C ${dT < 0 ? 'daha soğuk' : 'daha sıcak'}`;
+    const pStr = `${dP >= 0 ? '+' : ''}${dP.toFixed(1)} hPa`;
+    const phaseTxt = prev.phase === curPhase ? `faz ${curPhase}` : `faz ${prev.phase} → ${curPhase}`;
+    ui.renderSynopticDelta(`Konum farkı (${prev.name} → ${state.location.name}): ${tStr}, ${pStr} basınç farkı, ${phaseTxt}`);
+    return;
+  }
+
+  const prevIdx = Math.max(0, idx - 1);
+  const prevT = ens.temperature_2m[prevIdx];
+  const prevP = ens.surface_pressure[prevIdx];
+  const prevPhase = state.analysis.simRows[prevIdx]?.phase || curPhase;
+  const dT = curT - prevT;
+  const dP = curP - prevP;
+  const tWord = dT <= -0.15 ? 'soğuma' : dT >= 0.15 ? 'ısınma' : 'sabit';
+  const pWord = dP <= -0.2 ? 'basınç düşüşü' : dP >= 0.2 ? 'basınç artışı' : 'dengeli basınç';
+  const phaseTxt = prevPhase === curPhase ? `faz ${curPhase}` : `faz ${prevPhase} → ${curPhase}'a döndü`;
+  ui.renderSynopticDelta(
+    `Önceki saate göre: ${dT >= 0 ? '+' : ''}${dT.toFixed(1)}°C ${tWord}, ${dP >= 0 ? '+' : ''}${dP.toFixed(1)} hPa ${pWord}, ${phaseTxt}`
+  );
+}
+
+function syncVisualsAtOffset(offset) {
+  if (!state.analysis || !state.bundle) return;
+  const idx = clamp(state.analysis.nowIdx + offset, 0, state.analysis.ensemble.times.length - 1);
+  const ens = state.analysis.ensemble;
+  const sim = state.analysis.simRows[idx] || state.analysis.curSim;
+  const cel = computeCelestialState(ens.times[idx], state.bundle.latitude, state.bundle.longitude);
+
+  ui.renderHeaderMetrics(state.analysis, state.bundle, offset);
+
+  // Highlight active hour card
+  document.querySelectorAll('.hour-card').forEach((el) => {
+    el.classList.toggle('active', Number(el.dataset.off) === offset);
+  });
+
+  if (atmosphere) {
+    atmosphere.updateState({
+      sunAltDeg: cel.sunAltDeg,
+      sunAzDeg: cel.sunAzDeg,
+      moonAltDeg: cel.moonAltDeg,
+      phaseFrac: cel.phaseFrac,
+      cloudLow: ens.cloud_cover_low[idx],
+      cloudMid: ens.cloud_cover_mid[idx],
+      cloudHigh: ens.cloud_cover_high[idx],
+      windKmh: ens.wind_speed_10m[idx],
+      windDirDeg: ens.wind_direction_10m[idx],
+      precipMm: ens.precipitation[idx],
+      snowFraction: sim.snowFraction ?? 0,
+      crystalType: sim.crystalMorphology?.type || '',
+      netSnowDepthCm: sim.netSnowDepthCm ?? 0,
+      visibilityM: ens.visibility[idx],
+      cape: ens.cape[idx],
+      tempC: ens.temperature_2m[idx],
+      elevationM: ens.targetElevation,
+      inversion: state.analysis.sounding.surfaceInversion
+    });
+  }
+
+  if (radarMap) {
+    radarMap.updateWeatherField({
+      tempC: ens.temperature_2m[idx],
+      windKmh: ens.wind_speed_10m[idx],
+      windDirDeg: ens.wind_direction_10m[idx],
+      wind850Kmh: ens.wind_speed_850hPa[idx],
+      wind850DirDeg: ens.wind_direction_850hPa?.[idx] ?? ((ens.wind_direction_10m[idx] + 22) % 360),
+      wind500Kmh: ens.wind_speed_500hPa?.[idx] ?? (ens.wind_speed_850hPa[idx] * 1.6),
+      wind500DirDeg: ens.wind_direction_500hPa?.[idx] ?? ((ens.wind_direction_10m[idx] + 42) % 360),
+      precipMm: ens.precipitation[idx],
+      snowDepthCm: sim.netSnowDepthCm ?? 0,
+      snowFraction: sim.snowFraction ?? 0,
+      pressureHpa: ens.surface_pressure[idx],
+      hourOffset: offset
+    });
+    ui.renderRainViewerBar(radarMap.rvMeta, radarMap.activeRadarFrameIdx, radarMap.activeLayer, offset);
+  }
+
+  updateSynopticDeltaDisplay(idx, false);
+
+  const lbl = document.getElementById('timeline-label');
+  if (lbl) {
+    const sign = offset > 0 ? `+${offset}s` : `${offset}s`;
+    const modeTag = offset <= 0 ? 'Canlı Radar Gözlemi (RainViewer)' : 'Model Yağış & Rüzgar Tahmini';
+    lbl.textContent = `${modeTag} • ${ens.times[idx].slice(5, 16).replace('T', ' ')} (${sign})`;
+  }
+}
+
+function renderAllSections() {
+  if (!state.analysis || !state.bundle) return;
+  syncVisualsAtOffset(state.timelineOffset);
+  ui.renderHourlyAndDailyStrips(state.analysis, state.timelineOffset, (off) => {
+    state.timelineOffset = off;
+    const slider = document.getElementById('timeline-slider');
+    if (slider) slider.value = String(off);
+    syncVisualsAtOffset(off);
+  });
+  ui.renderAtmosphereGauges(state.analysis, state.bundle);
+  ui.renderSnowAndBriefing(state.analysis);
+  ui.renderSectorTelemetry(state.analysis);
+  ui.renderVerticalSounding(state.analysis);
+  ui.renderSnowAndPrecipChart(state.analysis);
+  ui.renderTempEnsembleChart(state.analysis);
+  ui.renderWarRoomChart(state.analysis);
+  ui.renderTimelineBookmarks(state.analysis.criticalBookmarks, (off) => jumpToTimelineOffset(off));
+  renderSentinelPanel();
+  ui.renderWindRose(state.analysis);
+  ui.renderPressureHumidityChart(state.analysis);
+  ui.renderCelestialDome(state.analysis);
+  ui.renderModelsAndVerification(state.analysis, state.bundle);
+  if (state.matrixRows.length > 0) {
+    ui.renderOperationsMatrix(state.matrixRows, state.location.name, (r) =>
+      loadLocation(r.latitude, r.longitude, r.name, r.elevation)
+    );
+  }
+  if (whatIf) whatIf.syncFromAnalysis(state.analysis);
+  if (state.analog) ui.renderHistoricalAnalog(state.analog);
+  if (state.routeReport) {
+    ui.renderRouteProfile(state.routeReport, {
+      onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
+      onApplyRecommendedDeparture: (depMs) => {
+        state.routeDepartureMs = depMs;
+        const dtInp = document.getElementById('route-departure-input');
+        if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
+        runRouteAnalysis(state.routeOrigin, state.routeDest);
+      }
+    });
+  }
+}
+
+function renderActiveTabCanvases() {
+  if (!state.analysis) return;
+  if (state.activeTab === 'overview') {
+    ui.renderNowcast60m(state.analysis, state.timelineOffset);
+    ui.renderHourlyScrubCanvas(state.analysis, state.timelineOffset, (off) => jumpToTimelineOffset(off));
+    ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
+  } else if (state.activeTab === 'radar') {
+    if (radarMap) radarMap.resize();
+  } else if (state.activeTab === 'atmosphere') {
+    ui.renderVerticalSounding(state.analysis);
+    ui.renderSnowAndPrecipChart(state.analysis);
+    ui.renderWarRoomChart(state.analysis);
+    ui.renderTempEnsembleChart(state.analysis);
+    ui.renderWindRose(state.analysis);
+    ui.renderPressureHumidityChart(state.analysis);
+  } else if (state.activeTab === 'route') {
+    if (state.routeReport) {
+      ui.renderRouteProfile(state.routeReport, {
+        onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
+        onApplyRecommendedDeparture: (depMs) => {
+          state.routeDepartureMs = depMs;
+          const dtInp = document.getElementById('route-departure-input');
+          if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
+          runRouteAnalysis(state.routeOrigin, state.routeDest);
+        }
+      });
+    }
+  }
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName || 'overview';
+  document.querySelectorAll('.seg-tab').forEach((btn) => {
+    const active = btn.dataset.tab === state.activeTab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === `tab-${state.activeTab}`);
+  });
+  requestAnimationFrame(() => renderActiveTabCanvases());
+}
+
+async function refreshSavedCitiesDrawer() {
+  const settled = await Promise.allSettled(
+    state.savedCities.map(async (c) => {
+      const b = await fetchMultiModelWeather(c.latitude, c.longitude, { elevationHint: c.elevation });
+      const a = runAIForecastAnalysis(b, c.name, c.elevation ?? null);
+      const end24 = Math.min(a.ensemble.times.length, a.nowIdx + 24);
+      const temps24 = a.ensemble.temperature_2m.slice(a.nowIdx, end24);
+      return {
+        ...c,
+        elevation: a.ensemble.targetElevation,
+        tempC: a.curSnap.temperature_2m,
+        hiC: temps24.length ? Math.max(...temps24) : a.curSnap.temperature_2m,
+        loC: temps24.length ? Math.min(...temps24) : a.curSnap.temperature_2m,
+        phase: a.curSim.phase,
+        cloudPct: a.curSnap.cloud_cover,
+        sunAltDeg: a.celestial.sunAltDeg,
+        timeLabel: a.curSnap.time.slice(11, 16)
+      };
+    })
+  );
+  const cards = settled.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  ui.renderSavedCitiesCards(cards, state.location.name, (c) => {
+    const drawer = document.getElementById('cities-drawer');
+    if (drawer) {
+      drawer.classList.remove('open');
+      drawer.setAttribute('aria-hidden', 'true');
+    }
+    loadLocation(c.latitude, c.longitude, c.name, c.elevation);
+  });
+}
+
+async function refreshOperationsMatrix() {
+  const matrixNames = ['İstanbul', 'Ankara', 'Bolu Dağı Geçidi', 'Erzurum', 'Uludağ (Bursa)', 'Antalya'];
+  const targets = matrixNames
+    .map((n) => PRESET_LOCATIONS.find((p) => p.name === n))
+    .filter(Boolean);
+
+  if (state.location && !targets.some((t) => t.name === state.location.name)) {
+    targets.push({
+      name: state.location.name,
+      latitude: state.location.latitude,
+      longitude: state.location.longitude,
+      elevation: state.analysis?.ensemble?.targetElevation ?? state.bundle?.elevation ?? 100
+    });
+  }
+
+  const settled = await Promise.allSettled(
+    targets.map(async (loc) => {
+      const bundle = await fetchMultiModelWeather(loc.latitude, loc.longitude, { elevationHint: loc.elevation });
+      const analysis = runAIForecastAnalysis(bundle, loc.name, loc.elevation ?? null);
+      return {
+        name: loc.name,
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        elevation: analysis.ensemble.targetElevation,
+        tempC: analysis.curSnap.temperature_2m,
+        t850C: analysis.curSnap.temperature_850hPa,
+        phase: analysis.curSim.phase,
+        snow48hCm: analysis.summary.expectedSnowCm,
+        riskPct: analysis.summary.transportRiskPct
+      };
+    })
+  );
+
+  state.matrixRows = settled
+    .filter((r) => r.status === 'fulfilled')
+    .map((r) => r.value);
+
+  ui.renderOperationsMatrix(state.matrixRows, state.location.name, (r) =>
+    loadLocation(r.latitude, r.longitude, r.name, r.elevation)
+  );
+}
+
+async function loadLocation(lat, lon, name = null, elevationHint = null) {
+  if (state.analysis) {
+    state.prevLocationSnap = {
+      name: state.location.name,
+      tempC: state.analysis.curSnap.temperature_2m,
+      pressureHpa: state.analysis.curSnap.surface_pressure,
+      phase: state.analysis.curSim.phase
+    };
+  }
+
+  state.location = {
+    latitude: lat,
+    longitude: lon,
+    name: name || `${lat.toFixed(2)}°K, ${lon.toFixed(2)}°D`
+  };
+  state.customElevation = null;
+  const elevInput = document.getElementById('custom-elevation-input');
+  if (elevInput) elevInput.value = '';
+
+  document.querySelectorAll('.city-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.name === state.location.name);
+  });
+
+  if (radarMap) {
+    radarMap.setCenter(lat, lon, state.location.name);
+  }
+
+  const bundle = await fetchMultiModelWeather(lat, lon, { elevationHint });
+  state.bundle = bundle;
+  state.analysis = runAIForecastAnalysis(bundle, state.location.name, null);
+  state.timelineOffset = 0;
+  const slider = document.getElementById('timeline-slider');
+  if (slider) slider.value = '0';
+
+  if (elevInput) elevInput.placeholder = `Rakım (${Math.round(bundle.elevation)}m)`;
+
+  renderAllSections();
+  if (state.prevLocationSnap) {
+    updateSynopticDeltaDisplay(state.analysis.nowIdx, true);
+  }
+  refreshOperationsMatrix();
+
+  const analogWrap = document.getElementById('historical-analog-wrap');
+  if (analogWrap) {
+    analogWrap.innerHTML = `<p class="panel-sub">Son 10 yılın aynı takvim penceresi kosinüs benzerliğiyle taranıyor...</p>`;
+  }
+  const analog = await findHistoricalClimateTwin(
+    lat,
+    lon,
+    state.location.name,
+    state.analysis.ensemble,
+    state.analysis.nowIdx
+  );
+  state.analog = analog;
+  ui.renderHistoricalAnalog(analog);
+}
+
+async function runRouteAnalysis(originObj, destObj, opts = {}) {
+  state.routeOrigin = originObj;
+  state.routeDest = destObj;
+  if (opts.routeIndex !== undefined) state.routeIndex = opts.routeIndex;
+
+  const box = document.getElementById('route-summary-box');
+  if (box && !state.routeReport) {
+    box.innerHTML = `<p class="card-sub-meta">OSRM karayolu rotası, rakım ve 4D ETA meteorolojisi hesaplanıyor...</p>`;
+  }
+
+  const { report, corridorContext } = await analyzeRouteMeteorology(originObj, destObj, {
+    routeIndex: state.routeIndex,
+    departureMs: state.routeDepartureMs,
+    vehicleKey: state.routeVehicle,
+    cachedContext: state.routeContext
+  });
+  state.routeContext = corridorContext;
+  state.routeReport = report;
+
+  ui.renderRouteProfile(report, {
+    onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
+    onApplyRecommendedDeparture: (depMs) => {
+      state.routeDepartureMs = depMs;
+      const dtInp = document.getElementById('route-departure-input');
+      if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
+      runRouteAnalysis(state.routeOrigin, state.routeDest);
+    }
+  });
+  if (radarMap) {
+    radarMap.setRouteData(originObj, destObj, report.waypoints, report.displayPath);
+  }
+}
+
+function setupUIEvents() {
+  // iOS Segmented Control Tabs
+  document.querySelectorAll('.seg-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // Saved Cities Drawer (Apple Weather list)
+  const citiesDrawer = document.getElementById('cities-drawer');
+  const openCitiesBtn = document.getElementById('saved-cities-btn');
+  const closeCitiesBtn = document.getElementById('close-cities-btn');
+  const saveCurCityBtn = document.getElementById('save-current-city-btn');
+
+  if (openCitiesBtn && citiesDrawer) {
+    openCitiesBtn.addEventListener('click', () => {
+      citiesDrawer.classList.add('open');
+      citiesDrawer.setAttribute('aria-hidden', 'false');
+      pushModalHistory('cities-drawer');
+      refreshSavedCitiesDrawer();
+    });
+  }
+  if (closeCitiesBtn && citiesDrawer) {
+    closeCitiesBtn.addEventListener('click', () => {
+      citiesDrawer.classList.remove('open');
+      citiesDrawer.setAttribute('aria-hidden', 'true');
+    });
+  }
+  if (citiesDrawer) {
+    citiesDrawer.addEventListener('click', (e) => {
+      if (e.target === citiesDrawer) {
+        citiesDrawer.classList.remove('open');
+        citiesDrawer.setAttribute('aria-hidden', 'true');
+      }
+    });
+  }
+  if (saveCurCityBtn) {
+    saveCurCityBtn.addEventListener('click', () => {
+      const exists = state.savedCities.some((c) => c.name === state.location.name);
+      if (!exists) {
+        state.savedCities.unshift({
+          name: state.location.name,
+          latitude: state.location.latitude,
+          longitude: state.location.longitude,
+          elevation: state.analysis?.ensemble?.targetElevation ?? state.bundle?.elevation ?? 100
+        });
+        try {
+          localStorage.setItem(SAVED_CITIES_KEY, JSON.stringify(state.savedCities.slice(0, 12)));
+        } catch {
+          // Ignore storage quota
+        }
+        refreshSavedCitiesDrawer();
+      }
+    });
+  }
+
+  // Export & Settings Popover
+  const exportMenuBtn = document.getElementById('export-menu-btn');
+  const exportPopover = document.getElementById('export-popover');
+  if (exportMenuBtn && exportPopover) {
+    exportMenuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !exportPopover.classList.contains('open');
+      exportPopover.classList.toggle('open');
+      if (willOpen) pushModalHistory('export-popover');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.export-menu-wrap')) exportPopover.classList.remove('open');
+    });
+  }
+
+  // Floating What-If Sensitivity Lab Drawer + Presets
+  const wiFabBtn = document.getElementById('whatif-fab-btn');
+  const wiDrawer = document.getElementById('whatif-drawer');
+  const wiDrawerClose = document.getElementById('whatif-drawer-close');
+  if (wiFabBtn && wiDrawer) {
+    wiFabBtn.addEventListener('click', () => {
+      wiDrawer.classList.add('open');
+      wiDrawer.setAttribute('aria-hidden', 'false');
+      pushModalHistory('whatif-drawer');
+    });
+  }
+  if (wiDrawerClose && wiDrawer) {
+    wiDrawerClose.addEventListener('click', () => {
+      wiDrawer.classList.remove('open');
+      wiDrawer.setAttribute('aria-hidden', 'true');
+    });
+  }
+  if (wiDrawer) {
+    wiDrawer.addEventListener('click', (e) => {
+      if (e.target === wiDrawer) {
+        wiDrawer.classList.remove('open');
+        wiDrawer.setAttribute('aria-hidden', 'true');
+      }
+    });
+  }
+  document.querySelectorAll('.wi-preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (whatIf) whatIf.applyPreset(btn.dataset.preset);
+    });
+  });
+
+  // Simulation Active Top Banner One-Tap Reset + Android Back Button (popstate) handler
+  const simBannerReset = document.getElementById('sim-banner-reset-btn');
+  if (simBannerReset) {
+    simBannerReset.addEventListener('click', () => {
+      if (whatIf) whatIf.applyPreset('reset');
+      state.whatIfModified = false;
+      state.customElevation = null;
+      if (state.bundle) {
+        state.analysis = runAIForecastAnalysis(state.bundle, state.location.name, null);
+        renderAllSections();
+      }
+      updateSimulationBanner();
+    });
+  }
+
+  window.addEventListener('popstate', () => {
+    closeTopOverlayFromBack();
+  });
+
+  // Live Elevation & Micro-Climate Slider (0m - 3500m)
+  const liveElevSlider = document.getElementById('live-elev-slider');
+  const resetElevBtn = document.getElementById('reset-elev-btn');
+  if (liveElevSlider) {
+    liveElevSlider.addEventListener('input', () => {
+      if (!state.bundle) return;
+      const val = clamp(Number(liveElevSlider.value), 0, 3500);
+      state.customElevation = val;
+      state.analysis = runAIForecastAnalysis(state.bundle, state.location.name, val);
+      renderAllSections();
+      updateSimulationBanner();
+    });
+  }
+  if (resetElevBtn) {
+    resetElevBtn.addEventListener('click', () => {
+      if (!state.bundle) return;
+      state.customElevation = null;
+      state.analysis = runAIForecastAnalysis(state.bundle, state.location.name, null);
+      renderAllSections();
+      updateSimulationBanner();
+    });
+  }
+
+  // GPS locate (Native Capacitor Geolocation or Browser Geolocation)
+  const gpsBtn = document.getElementById('gps-locate-btn');
+  if (gpsBtn) {
+    gpsBtn.addEventListener('click', async () => {
+      gpsBtn.textContent = '⏳';
+      try {
+        const coords = await getNativeOrWebPosition();
+        gpsBtn.textContent = '📍';
+        loadLocation(coords.latitude, coords.longitude, 'GPS Konumum');
+      } catch {
+        gpsBtn.textContent = '📍';
+      }
+    });
+  }
+
+  // Live OTA Update Checker & Banner Controls
+  let pendingUpdate = null;
+  const otaBanner = document.getElementById('ota-update-banner');
+  const otaText = document.getElementById('ota-banner-text');
+  const otaInstallBtn = document.getElementById('ota-install-btn');
+  const otaDismissBtn = document.getElementById('ota-dismiss-btn');
+
+  async function triggerOTACheck(manual = false) {
+    const info = await checkForOTAUpdate();
+    if (info.available && otaBanner && otaText) {
+      pendingUpdate = info;
+      otaText.textContent = `✨ Yeni Sürüm Mevcut (v${info.version} • #${info.nextBuild}) — Şimdi Güncelle`;
+      otaBanner.classList.remove('hidden');
+      return;
+    }
+    if (manual && otaBanner && otaText) {
+      pendingUpdate = null;
+      otaText.textContent = `✓ Uygulama güncel (Derleme #${getCurrentBuildNumber()})`;
+      if (otaInstallBtn) otaInstallBtn.style.display = 'none';
+      otaBanner.classList.remove('hidden');
+      setTimeout(() => {
+        otaBanner.classList.add('hidden');
+        if (otaInstallBtn) otaInstallBtn.style.display = '';
+      }, 3200);
+    }
+  }
+
+  window.__triggerOTACheck = triggerOTACheck;
+
+  if (otaInstallBtn) {
+    otaInstallBtn.addEventListener('click', async () => {
+      if (!pendingUpdate) return;
+      otaInstallBtn.disabled = true;
+      try {
+        await applyOTAUpdate(pendingUpdate, (msg, pct) => {
+          if (otaText) otaText.textContent = `⏬ ${msg} (%${pct})`;
+        });
+      } catch (err) {
+        if (otaText) otaText.textContent = `Güncelleme hatası: ${err.message}`;
+        otaInstallBtn.disabled = false;
+      }
+    });
+  }
+  if (otaDismissBtn && otaBanner) {
+    otaDismissBtn.addEventListener('click', () => otaBanner.classList.add('hidden'));
+  }
+
+  document.getElementById('ota-check-btn')?.addEventListener('click', () => {
+    document.getElementById('export-popover')?.classList.remove('open');
+    triggerOTACheck(true);
+  });
+  document.getElementById('topbar-ota-btn')?.addEventListener('click', () => triggerOTACheck(true));
+
+  // Eco / Pause animations
+  const ecoBtn = document.getElementById('eco-pause-btn');
+  if (ecoBtn) {
+    ecoBtn.addEventListener('click', () => {
+      state.ecoPaused = !state.ecoPaused;
+      ecoBtn.classList.toggle('active', state.ecoPaused);
+      ecoBtn.textContent = state.ecoPaused ? '▶️ Canlıya Al' : '⏸️ Eco Mod (Animasyon)';
+      if (atmosphere) atmosphere.setPaused(state.ecoPaused);
+      if (radarMap) radarMap.setPaused(state.ecoPaused);
+    });
+  }
+
+  // Search autocomplete
+  const searchInp = document.getElementById('location-search-input');
+  const dropdown = document.getElementById('search-results-dropdown');
+  let searchTimer = null;
+
+  searchInp.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    const q = searchInp.value.trim();
+    if (q.length < 2) {
+      dropdown.classList.remove('open');
+      return;
+    }
+    searchTimer = setTimeout(async () => {
+      const results = await searchLocations(q);
+      dropdown.innerHTML = results
+        .map(
+          (r, i) => `
+        <div class="search-item" data-idx="${i}">
+          <span><strong>${r.name}</strong> <small style="color:#94a3b8">${r.admin1}</small></span>
+          <small style="color:#38bdf8">${Math.round(r.elevation)} m</small>
+        </div>`
+        )
+        .join('');
+      dropdown.classList.add('open');
+
+      dropdown.querySelectorAll('.search-item').forEach((el) => {
+        el.addEventListener('click', () => {
+          const r = results[Number(el.dataset.idx)];
+          dropdown.classList.remove('open');
+          searchInp.value = r.name;
+          loadLocation(r.latitude, r.longitude, r.name, r.elevation);
+        });
+      });
+    }, 260);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.search-cluster')) dropdown.classList.remove('open');
+  });
+
+  // Unit toggle
+  const unitBtn = document.getElementById('unit-toggle-btn');
+  unitBtn.addEventListener('click', () => {
+    const next = ui.unitSystem === 'metric' ? 'imperial' : 'metric';
+    ui.setUnitSystem(next);
+    unitBtn.textContent = next === 'metric' ? '°C' : '°F';
+    renderAllSections();
+  });
+
+  // Exports
+  document.getElementById('export-json-btn').addEventListener('click', () => {
+    if (state.analysis) ui.exportReport('json', state.analysis, state.routeReport, state.analog);
+  });
+  document.getElementById('export-csv-btn').addEventListener('click', () => {
+    if (state.analysis) ui.exportReport('csv', state.analysis, state.routeReport, state.analog);
+  });
+
+  // Map Layer, Wind Altitudes (10m/850/500 hPa), Sat IR, Isobars, Zoom & Route Mode
+  document.querySelectorAll('.map-layer-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.map-layer-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      updateMapLegend(btn.dataset.layer);
+      if (radarMap) {
+        radarMap.setLayer(btn.dataset.layer);
+        ui.renderRainViewerBar(radarMap.rvMeta, radarMap.activeRadarFrameIdx, btn.dataset.layer, state.timelineOffset);
+      }
+    });
+  });
+
+  document.querySelectorAll('.wind-lvl-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.wind-lvl-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      if (radarMap) {
+        radarMap.setWindLevel(btn.dataset.level);
+        updateMapLegend(radarMap.activeLayer);
+      }
+    });
+  });
+
+  const satBtn = document.getElementById('map-sat-btn');
+  if (satBtn) {
+    satBtn.addEventListener('click', () => {
+      const next = !radarMap.showSatOverlay;
+      radarMap.setSatelliteOverlay(next);
+      satBtn.classList.toggle('active', next);
+    });
+  }
+
+  const rvSlider = document.getElementById('rv-frame-slider');
+  if (rvSlider) {
+    rvSlider.addEventListener('input', () => {
+      if (radarMap) radarMap.setRainViewerFrame(Number(rvSlider.value));
+    });
+  }
+
+  const isoBtn = document.getElementById('map-isobars-btn');
+  if (isoBtn) {
+    isoBtn.addEventListener('click', () => {
+      const next = !radarMap.showIsobars;
+      radarMap.setIsobars(next);
+      isoBtn.classList.toggle('active', next);
+    });
+  }
+
+  // Sounding mode switcher (Skew-T Log-P / Profile)
+  document.querySelectorAll('.sounding-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.sounding-mode-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      ui.setSoundingMode(btn.dataset.mode);
+      if (state.analysis) ui.renderVerticalSounding(state.analysis);
+    });
+  });
+
+  // War Room horizon switcher (48h / 14d)
+  document.querySelectorAll('.warroom-horizon-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.warroom-horizon-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      ui.setWarRoomHorizon(btn.dataset.h);
+      if (state.analysis) ui.renderWarRoomChart(state.analysis);
+    });
+  });
+
+  // Custom Sentinel Alert Rule creator
+  const addRuleBtn = document.getElementById('sent-add-rule-btn');
+  if (addRuleBtn) {
+    addRuleBtn.addEventListener('click', () => {
+      const t850 = Number(document.getElementById('sent-t850')?.value ?? -4);
+      const rh = Number(document.getElementById('sent-rh')?.value ?? 80);
+      const dp = Number(document.getElementById('sent-dp')?.value ?? -2);
+      const id = `custom_${Date.now()}`;
+      state.sentinelRules.unshift({
+        id,
+        title: 'Özel Kullanıcı Kuralı',
+        formula: `850 hPa ≤ ${t850}°C + Nem ≥ %${rh} + 3s ΔP ≤ ${dp} hPa`,
+        enabled: true,
+        severity: 'danger',
+        thresholds: { t850Max: t850, rhMin: rh, pressDropMax: dp }
+      });
+      renderSentinelPanel();
+    });
+  }
+
+  const matrixRefreshBtn = document.getElementById('matrix-refresh-btn');
+  if (matrixRefreshBtn) {
+    matrixRefreshBtn.addEventListener('click', () => refreshOperationsMatrix());
+  }
+
+  const routeModeBtn = document.getElementById('map-route-mode-btn');
+  if (routeModeBtn) {
+    routeModeBtn.addEventListener('click', () => {
+      const next = !radarMap.routeMode;
+      radarMap.setRouteMode(next);
+      routeModeBtn.classList.toggle('active', next);
+      routeModeBtn.textContent = next ? '📍 2 Nokta Seçin...' : '📍 Rota Çiz';
+    });
+  }
+
+  document.getElementById('map-zoom-in').addEventListener('click', () => radarMap.setZoom(radarMap.zoom + 1));
+  document.getElementById('map-zoom-out').addEventListener('click', () => radarMap.setZoom(radarMap.zoom - 1));
+
+  // Timeline slider + Play/Pause
+  const slider = document.getElementById('timeline-slider');
+  const playBtn = document.getElementById('timeline-play-btn');
+  slider.addEventListener('input', () => {
+    state.timelineOffset = Number(slider.value);
+    syncVisualsAtOffset(state.timelineOffset);
+  });
+
+  playBtn.addEventListener('click', () => {
+    state.timelinePlaying = !state.timelinePlaying;
+    playBtn.textContent = state.timelinePlaying ? '⏸ Duraklat' : '▶ Oynat';
+    if (state.timelinePlaying) {
+      state.timelineTimer = setInterval(() => {
+        state.timelineOffset = state.timelineOffset >= 48 ? -6 : state.timelineOffset + 1;
+        slider.value = String(state.timelineOffset);
+        syncVisualsAtOffset(state.timelineOffset);
+      }, 650);
+    } else {
+      clearInterval(state.timelineTimer);
+    }
+  });
+
+  // Sector Mode switcher
+  document.querySelectorAll('.sector-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.sector-tab').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      ui.setSectorMode(tab.dataset.sector);
+      if (state.analysis) ui.renderSectorTelemetry(state.analysis);
+    });
+  });
+
+  // Temp Horizon switcher (48h / 14d)
+  document.querySelectorAll('.temp-horizon-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.temp-horizon-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      ui.setTempHorizon(btn.dataset.h);
+      if (state.analysis) ui.renderTempEnsembleChart(state.analysis);
+    });
+  });
+
+  // Route form, departure clock & vehicle profile
+  const depInput = document.getElementById('route-departure-input');
+  const vehSelect = document.getElementById('route-vehicle-select');
+  if (depInput) {
+    depInput.value = formatLocalDateTimeInput(state.routeDepartureMs);
+    depInput.addEventListener('change', () => {
+      const parsed = Date.parse(depInput.value);
+      if (Number.isFinite(parsed)) {
+        state.routeDepartureMs = parsed;
+        runRouteAnalysis(state.routeOrigin, state.routeDest);
+      }
+    });
+  }
+  if (vehSelect) {
+    vehSelect.addEventListener('change', () => {
+      state.routeVehicle = vehSelect.value || 'car';
+      runRouteAnalysis(state.routeOrigin, state.routeDest);
+    });
+  }
+
+  document.getElementById('route-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const origQ = document.getElementById('route-origin-input').value.trim();
+    const destQ = document.getElementById('route-dest-input').value.trim();
+    const [oRes, dRes] = await Promise.all([searchLocations(origQ), searchLocations(destQ)]);
+    const o = oRes[0] || PRESET_LOCATIONS[0];
+    const d = dRes[0] || PRESET_LOCATIONS[1];
+    state.routeContext = null;
+    state.routeIndex = 0;
+    await runRouteAnalysis(
+      { lat: o.latitude, lon: o.longitude, name: o.name },
+      { lat: d.latitude, lon: d.longitude, name: d.name }
+    );
+  });
+
+  let resizeDebounce = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeDebounce);
+    resizeDebounce = setTimeout(() => {
+      renderAllSections();
+      renderActiveTabCanvases();
+    }, 180);
+  });
+}
+
+async function boot() {
+  atmosphere = new AtmosphereRenderer(document.getElementById('atmosphere-canvas'));
+  atmosphere.start();
+
+  const hoverHud = document.getElementById('map-hover-hud');
+  radarMap = new WindyRadarMap(document.getElementById('windy-map-canvas'), {
+    onSelectLocation: (lat, lon) => loadLocation(lat, lon),
+    onInspectPoint: (spot) => {
+      if (spot) pushModalHistory('map-point-card');
+      ui.renderMapPointCard(spot, {
+        onClose: () => {
+          radarMap.inspectedPoint = null;
+        },
+        onMakeStation: (pt) => {
+          ui.renderMapPointCard(null);
+          loadLocation(pt.lat, pt.lon, null, pt.elevationM);
+        }
+      });
+    },
+    onRainViewerReady: (meta, frameIdx) => {
+      ui.renderRainViewerBar(meta, frameIdx, radarMap?.activeLayer || 'radar', state.timelineOffset);
+    },
+    onRoutePointsReady: (start, end) => {
+      const btn = document.getElementById('map-route-mode-btn');
+      radarMap.setRouteMode(false);
+      if (btn) {
+        btn.classList.remove('active');
+        btn.textContent = '📍 Rota Çiz';
+      }
+      state.routeContext = null;
+      state.routeIndex = 0;
+      runRouteAnalysis(start, end);
+      switchTab('route');
+    },
+    onHoverTelemetry: (info) => {
+      if (!hoverHud) return;
+      if (!info) {
+        hoverHud.style.display = 'none';
+        return;
+      }
+      hoverHud.style.display = 'block';
+      hoverHud.innerHTML =
+        `<b>${info.lat.toFixed(2)}°K, ${info.lon.toFixed(2)}°D</b> • ${ui.fmtTemp(info.tempC)} • 💨 ${ui.fmtSpeed(info.speedKmh)} (${info.dirDeg}°) • 💧 ${ui.fmtPrecip(info.precipMm)} • ${Math.round(info.pressureHpa)} hPa`;
+    }
+  });
+  updateMapLegend(radarMap.activeLayer);
+  radarMap.start();
+
+  whatIf = new WhatIfSimulator(document.getElementById('whatif-container'), {
+    formatTemp: (c) => ui.fmtTemp(c),
+    formatSpeed: (k) => ui.fmtSpeed(k),
+    formatDepth: (cm) => ui.fmtDepth(cm),
+    onStateChange: (modified) => {
+      state.whatIfModified = Boolean(modified);
+      updateSimulationBanner();
+    }
+  });
+
+  setupUIEvents();
+  registerAndroidBackButton(closeTopOverlayFromBack);
+
+  initBarometerSensor((sensorHpa) => {
+    ui.setSensorPressure(sensorHpa);
+    if (state.analysis && state.bundle) {
+      ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
+    }
+  });
+
+  await loadLocation(
+    PRESET_LOCATIONS[0].latitude,
+    PRESET_LOCATIONS[0].longitude,
+    PRESET_LOCATIONS[0].name,
+    PRESET_LOCATIONS[0].elevation
+  );
+  runRouteAnalysis(
+    { lat: PRESET_LOCATIONS[0].latitude, lon: PRESET_LOCATIONS[0].longitude, name: PRESET_LOCATIONS[0].name },
+    { lat: PRESET_LOCATIONS[1].latitude, lon: PRESET_LOCATIONS[1].longitude, name: PRESET_LOCATIONS[1].name }
+  );
+
+  // Non-blocking background OTA release check shortly after boot
+  setTimeout(() => {
+    if (typeof window.__triggerOTACheck === 'function') {
+      window.__triggerOTACheck(false);
+    }
+  }, 3200);
+}
+
+boot();

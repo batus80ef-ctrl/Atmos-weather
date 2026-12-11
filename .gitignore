@@ -1,0 +1,8 @@
+node_modules/
+dist/
+android/build/
+android/app/build/
+android/.gradle/
+.DS_Store
+*.zip
+!android/app/atmos-release.keystore

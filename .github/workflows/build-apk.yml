@@ -1,0 +1,73 @@
+name: Build Gemini Atmos Android APK & OTA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          else
+            yes | sdkmanager --licenses || true
+          fi
+
+      - name: Install NPM dependencies
+        run: npm ci
+
+      - name: Build web dist & sync Capacitor Android
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: Build Debug APK
+        run: |
+          chmod +x android/gradlew
+          cd android && ./gradlew assembleDebug --stacktrace
+
+      - name: Package OTA Web Bundle
+        run: |
+          cd dist && zip -r ../ota-dist.zip .
+          cp dist/ota-update.json ./ota-update.json
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeminiAtmos-Debug-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish OTA Bundle & APK to Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Gemini Atmos Latest (v1.0.${{ github.run_number }})"
+          body: "Otomatik Android Debug APK ve canlı OTA web paketi (Build #${{ github.run_number }})."
+          files: |
+            ota-dist.zip
+            ota-update.json
+            android/app/build/outputs/apk/debug/app-debug.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

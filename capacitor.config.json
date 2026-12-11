@@ -1,0 +1,8 @@
+{
+  "appId": "com.batu.geminiatmos",
+  "appName": "Gemini Atmos",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "havadurumu",
+  "version": "1.0.0",
+  "description": "",
+  "main": "app.bundle.js",
+  "scripts": {
+    "build": "node scripts/build-web.mjs",
+    "assets": "node scripts/generate-assets.mjs && npx capacitor-assets generate --android",
+    "cap:sync": "npm run build && npx cap sync android",
+    "test": "node --check dist/app.bundle.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/batus80ef-ctrl/Atmos-weather.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/batus80ef-ctrl/Atmos-weather/issues"
+  },
+  "homepage": "https://github.com/batus80ef-ctrl/Atmos-weather#readme",
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/geolocation": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.0",
+    "sharp": "^0.35.6"
+  }
+}
