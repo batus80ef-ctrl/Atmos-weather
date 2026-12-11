@@ -46,11 +46,11 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x android/gradlew
-          cd android && ./gradlew assembleDebug --stacktrace
+          (cd android && ./gradlew assembleDebug --stacktrace)
 
       - name: Package OTA Web Bundle
         run: |
-          cd dist && zip -r ../ota-dist.zip .
+          (cd dist && zip -r ../ota-dist.zip .)
           cp dist/ota-update.json ./ota-update.json
 
       - name: Upload APK Artifact
