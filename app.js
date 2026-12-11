@@ -24,7 +24,8 @@ import { DashboardUI } from './ui/dashboard.js';
 import {
   getNativeOrWebPosition,
   registerAndroidBackButton,
-  initBarometerSensor
+  initBarometerSensor,
+  hideNativeSplash
 } from './services/nativeBridge.js';
 import {
   checkForOTAUpdate,
@@ -74,8 +75,31 @@ const state = {
   sentinelRules: SENTINEL_PRESET_RULES.map((r) => ({ ...r, thresholds: { ...r.thresholds } })),
   matrixRows: [],
   prevLocationSnap: null,
-  whatIfModified: false
+  whatIfModified: false,
+  dirtyTabs: { overview: true, radar: true, atmosphere: true, route: true },
+  dirtyAnalog: true,
+  dirtyMatrix: true,
+  dirtyRoute: true
 };
+
+function hideLaunchSplashWhenReady() {
+  const splash = document.getElementById('atmos-launch-splash');
+  if (!splash || splash.dataset.dismissed === '1') return;
+  const startMs = typeof window.__atmosSplashStart === 'number' ? window.__atmosSplashStart : 0;
+  const elapsed = performance.now() - startMs;
+  const remaining = Math.max(0, 2600 - elapsed);
+
+  setTimeout(() => {
+    if (splash.dataset.dismissed === '1') return;
+    splash.dataset.dismissed = '1';
+    splash.style.opacity = '0';
+    splash.style.pointerEvents = 'none';
+    hideNativeSplash(450);
+    setTimeout(() => {
+      splash.style.display = 'none';
+    }, 460);
+  }, remaining);
+}
 
 function updateSimulationBanner() {
   const banner = document.getElementById('sim-active-banner');
@@ -284,72 +308,80 @@ function syncVisualsAtOffset(offset) {
 
 function renderAllSections() {
   if (!state.analysis || !state.bundle) return;
+  state.dirtyTabs = { overview: true, radar: true, atmosphere: true, route: true };
   syncVisualsAtOffset(state.timelineOffset);
-  ui.renderHourlyAndDailyStrips(state.analysis, state.timelineOffset, (off) => {
-    state.timelineOffset = off;
-    const slider = document.getElementById('timeline-slider');
-    if (slider) slider.value = String(off);
-    syncVisualsAtOffset(off);
-  });
-  ui.renderAtmosphereGauges(state.analysis, state.bundle);
-  ui.renderSnowAndBriefing(state.analysis);
-  ui.renderSectorTelemetry(state.analysis);
-  ui.renderVerticalSounding(state.analysis);
-  ui.renderSnowAndPrecipChart(state.analysis);
-  ui.renderTempEnsembleChart(state.analysis);
-  ui.renderWarRoomChart(state.analysis);
-  ui.renderTimelineBookmarks(state.analysis.criticalBookmarks, (off) => jumpToTimelineOffset(off));
-  renderSentinelPanel();
-  ui.renderWindRose(state.analysis);
-  ui.renderPressureHumidityChart(state.analysis);
-  ui.renderCelestialDome(state.analysis);
   ui.renderModelsAndVerification(state.analysis, state.bundle);
-  if (state.matrixRows.length > 0) {
-    ui.renderOperationsMatrix(state.matrixRows, state.location.name, (r) =>
-      loadLocation(r.latitude, r.longitude, r.name, r.elevation)
-    );
-  }
   if (whatIf) whatIf.syncFromAnalysis(state.analysis);
-  if (state.analog) ui.renderHistoricalAnalog(state.analog);
-  if (state.routeReport) {
-    ui.renderRouteProfile(state.routeReport, {
-      onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
-      onApplyRecommendedDeparture: (depMs) => {
-        state.routeDepartureMs = depMs;
-        const dtInp = document.getElementById('route-departure-input');
-        if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
-        runRouteAnalysis(state.routeOrigin, state.routeDest);
-      }
-    });
-  }
+  renderActiveTabCanvases();
 }
 
 function renderActiveTabCanvases() {
   if (!state.analysis) return;
-  if (state.activeTab === 'overview') {
+  const tab = state.activeTab;
+
+  if (tab === 'overview') {
+    if (state.dirtyTabs.overview) {
+      ui.renderHourlyAndDailyStrips(state.analysis, state.timelineOffset, (off) => {
+        state.timelineOffset = off;
+        const slider = document.getElementById('timeline-slider');
+        if (slider) slider.value = String(off);
+        syncVisualsAtOffset(off);
+      });
+      ui.renderAtmosphereGauges(state.analysis, state.bundle);
+      ui.renderSnowAndBriefing(state.analysis);
+      ui.renderSectorTelemetry(state.analysis);
+      ui.renderCelestialDome(state.analysis);
+      state.dirtyTabs.overview = false;
+    }
     ui.renderNowcast60m(state.analysis, state.timelineOffset);
     ui.renderHourlyScrubCanvas(state.analysis, state.timelineOffset, (off) => jumpToTimelineOffset(off));
     ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
-  } else if (state.activeTab === 'radar') {
+  } else if (tab === 'radar') {
+    if (state.dirtyTabs.radar) {
+      ui.renderTimelineBookmarks(state.analysis.criticalBookmarks, (off) => jumpToTimelineOffset(off));
+      state.dirtyTabs.radar = false;
+    }
     if (radarMap) radarMap.resize();
-  } else if (state.activeTab === 'atmosphere') {
-    ui.renderVerticalSounding(state.analysis);
-    ui.renderSnowAndPrecipChart(state.analysis);
-    ui.renderWarRoomChart(state.analysis);
-    ui.renderTempEnsembleChart(state.analysis);
-    ui.renderWindRose(state.analysis);
-    ui.renderPressureHumidityChart(state.analysis);
-  } else if (state.activeTab === 'route') {
-    if (state.routeReport) {
-      ui.renderRouteProfile(state.routeReport, {
-        onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
-        onApplyRecommendedDeparture: (depMs) => {
-          state.routeDepartureMs = depMs;
-          const dtInp = document.getElementById('route-departure-input');
-          if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
-          runRouteAnalysis(state.routeOrigin, state.routeDest);
-        }
-      });
+  } else if (tab === 'atmosphere') {
+    if (state.dirtyTabs.atmosphere) {
+      ui.renderVerticalSounding(state.analysis);
+      ui.renderSnowAndPrecipChart(state.analysis);
+      ui.renderWarRoomChart(state.analysis);
+      ui.renderTempEnsembleChart(state.analysis);
+      ui.renderWindRose(state.analysis);
+      ui.renderPressureHumidityChart(state.analysis);
+      if (state.analog) ui.renderHistoricalAnalog(state.analog);
+      state.dirtyTabs.atmosphere = false;
+    }
+    if (state.dirtyAnalog) {
+      loadAnalogForCurrentLocation();
+    }
+  } else if (tab === 'route') {
+    if (state.dirtyTabs.route) {
+      renderSentinelPanel();
+      if (state.matrixRows.length > 0) {
+        ui.renderOperationsMatrix(state.matrixRows, state.location.name, (r) =>
+          loadLocation(r.latitude, r.longitude, r.name, r.elevation)
+        );
+      }
+      if (state.routeReport) {
+        ui.renderRouteProfile(state.routeReport, {
+          onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
+          onApplyRecommendedDeparture: (depMs) => {
+            state.routeDepartureMs = depMs;
+            const dtInp = document.getElementById('route-departure-input');
+            if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
+            runRouteAnalysis(state.routeOrigin, state.routeDest);
+          }
+        });
+      }
+      state.dirtyTabs.route = false;
+    }
+    if (state.dirtyMatrix) {
+      refreshOperationsMatrix();
+    }
+    if (state.dirtyRoute) {
+      runRouteAnalysis(state.routeOrigin, state.routeDest);
     }
   }
 }
@@ -364,6 +396,9 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-panel').forEach((panel) => {
     panel.classList.toggle('active', panel.id === `tab-${state.activeTab}`);
   });
+  if (radarMap) {
+    radarMap.setTabActive(state.activeTab === 'radar');
+  }
   requestAnimationFrame(() => renderActiveTabCanvases());
 }
 
@@ -399,6 +434,7 @@ async function refreshSavedCitiesDrawer() {
 }
 
 async function refreshOperationsMatrix() {
+  state.dirtyMatrix = false;
   const matrixNames = ['İstanbul', 'Ankara', 'Bolu Dağı Geçidi', 'Erzurum', 'Uludağ (Bursa)', 'Antalya'];
   const targets = matrixNames
     .map((n) => PRESET_LOCATIONS.find((p) => p.name === n))
@@ -440,6 +476,24 @@ async function refreshOperationsMatrix() {
   );
 }
 
+async function loadAnalogForCurrentLocation() {
+  if (!state.analysis || !state.location) return;
+  state.dirtyAnalog = false;
+  const analogWrap = document.getElementById('historical-analog-wrap');
+  if (analogWrap) {
+    analogWrap.innerHTML = `<p class="panel-sub">Son 10 yılın aynı takvim penceresi kosinüs benzerliğiyle taranıyor...</p>`;
+  }
+  const analog = await findHistoricalClimateTwin(
+    state.location.latitude,
+    state.location.longitude,
+    state.location.name,
+    state.analysis.ensemble,
+    state.analysis.nowIdx
+  );
+  state.analog = analog;
+  ui.renderHistoricalAnalog(analog);
+}
+
 async function loadLocation(lat, lon, name = null, elevationHint = null) {
   if (state.analysis) {
     state.prevLocationSnap = {
@@ -471,6 +525,8 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
   state.bundle = bundle;
   state.analysis = runAIForecastAnalysis(bundle, state.location.name, null);
   state.timelineOffset = 0;
+  state.dirtyAnalog = true;
+  state.dirtyMatrix = true;
   const slider = document.getElementById('timeline-slider');
   if (slider) slider.value = '0';
 
@@ -480,24 +536,16 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
   if (state.prevLocationSnap) {
     updateSynopticDeltaDisplay(state.analysis.nowIdx, true);
   }
-  refreshOperationsMatrix();
-
-  const analogWrap = document.getElementById('historical-analog-wrap');
-  if (analogWrap) {
-    analogWrap.innerHTML = `<p class="panel-sub">Son 10 yılın aynı takvim penceresi kosinüs benzerliğiyle taranıyor...</p>`;
+  if (state.activeTab === 'route') {
+    refreshOperationsMatrix();
   }
-  const analog = await findHistoricalClimateTwin(
-    lat,
-    lon,
-    state.location.name,
-    state.analysis.ensemble,
-    state.analysis.nowIdx
-  );
-  state.analog = analog;
-  ui.renderHistoricalAnalog(analog);
+  if (state.activeTab === 'atmosphere') {
+    loadAnalogForCurrentLocation();
+  }
 }
 
 async function runRouteAnalysis(originObj, destObj, opts = {}) {
+  state.dirtyRoute = false;
   state.routeOrigin = originObj;
   state.routeDest = destObj;
   if (opts.routeIndex !== undefined) state.routeIndex = opts.routeIndex;
@@ -1049,7 +1097,9 @@ async function boot() {
     }
   });
   updateMapLegend(radarMap.activeLayer);
-  radarMap.start();
+  if (state.activeTab === 'radar') {
+    radarMap.setTabActive(true);
+  }
 
   whatIf = new WhatIfSimulator(document.getElementById('whatif-container'), {
     formatTemp: (c) => ui.fmtTemp(c),
@@ -1071,16 +1121,19 @@ async function boot() {
     }
   });
 
-  await loadLocation(
-    PRESET_LOCATIONS[0].latitude,
-    PRESET_LOCATIONS[0].longitude,
-    PRESET_LOCATIONS[0].name,
-    PRESET_LOCATIONS[0].elevation
-  );
-  runRouteAnalysis(
-    { lat: PRESET_LOCATIONS[0].latitude, lon: PRESET_LOCATIONS[0].longitude, name: PRESET_LOCATIONS[0].name },
-    { lat: PRESET_LOCATIONS[1].latitude, lon: PRESET_LOCATIONS[1].longitude, name: PRESET_LOCATIONS[1].name }
-  );
+  // Guarantee splash fades out cleanly even if initial fetch stalls
+  const splashFailsafe = setTimeout(hideLaunchSplashWhenReady, 5200);
+  try {
+    await loadLocation(
+      PRESET_LOCATIONS[0].latitude,
+      PRESET_LOCATIONS[0].longitude,
+      PRESET_LOCATIONS[0].name,
+      PRESET_LOCATIONS[0].elevation
+    );
+  } finally {
+    clearTimeout(splashFailsafe);
+    hideLaunchSplashWhenReady();
+  }
 
   // Non-blocking background OTA release check shortly after boot
   setTimeout(() => {

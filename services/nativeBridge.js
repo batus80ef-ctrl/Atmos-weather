@@ -12,6 +12,7 @@ import { App as CapApp } from '@capacitor/app';
 import { Geolocation } from '@capacitor/geolocation';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { SplashScreen } from '@capacitor/splash-screen';
 
 export function isNativeAndroid() {
   try {
@@ -130,5 +131,14 @@ export function initBarometerSensor(onReading) {
     return sensor;
   } catch {
     return null;
+  }
+}
+
+export async function hideNativeSplash(fadeOutDuration = 350) {
+  if (!isNativeAndroid()) return;
+  try {
+    await SplashScreen.hide({ fadeOutDuration });
+  } catch {
+    // Plugin unavailable or already hidden
   }
 }

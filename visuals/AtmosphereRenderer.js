@@ -19,6 +19,10 @@ export class AtmosphereRenderer {
     this.lastTs = 0;
     this.paused = false;
     this.inViewport = true;
+    this.isScrolling = false;
+    this.isMobile = false;
+    this.frameIntervalMs = 1000 / 28;
+    this._scrollTimer = null;
 
     this.state = {
       sunAltDeg: -12,
@@ -61,6 +65,15 @@ export class AtmosphereRenderer {
 
     this._resizeHandler = () => this.resize();
     window.addEventListener('resize', this._resizeHandler);
+
+    this._scrollHandler = () => {
+      this.isScrolling = true;
+      clearTimeout(this._scrollTimer);
+      this._scrollTimer = setTimeout(() => {
+        this.isScrolling = false;
+      }, 140);
+    };
+    window.addEventListener('scroll', this._scrollHandler, { passive: true });
 
     this._visHandler = () => {
       if (document.hidden) {
@@ -139,9 +152,10 @@ export class AtmosphereRenderer {
     const rect = !isFixedFull && this.canvas.parentElement
       ? this.canvas.parentElement.getBoundingClientRect()
       : { width: window.innerWidth, height: window.innerHeight };
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.width = Math.max(320, rect.width || window.innerWidth);
     this.height = Math.max(240, rect.height || window.innerHeight);
+    this.isMobile = this.width < 768;
     this.canvas.width = Math.floor(this.width * dpr);
     this.canvas.height = Math.floor(this.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -158,9 +172,11 @@ export class AtmosphereRenderer {
         this.rafId = null;
         return;
       }
-      const dt = this.lastTs ? Math.min(0.05, (ts - this.lastTs) / 1000) : 0.016;
-      this.lastTs = ts;
-      this.render(this.paused ? 0 : dt, ts / 1000);
+      if (!this.isScrolling && (!this.lastTs || ts - this.lastTs >= this.frameIntervalMs)) {
+        const dt = this.lastTs ? Math.min(0.06, (ts - this.lastTs) / 1000) : 0.036;
+        this.lastTs = ts;
+        this.render(this.paused ? 0 : dt, ts / 1000);
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -172,8 +188,10 @@ export class AtmosphereRenderer {
       this.rafId = null;
     }
     if (this._io) this._io.disconnect();
+    clearTimeout(this._scrollTimer);
     document.removeEventListener('visibilitychange', this._visHandler);
     window.removeEventListener('resize', this._resizeHandler);
+    window.removeEventListener('scroll', this._scrollHandler);
   }
 
   _skyColors(sunAlt, overcastFrac) {
@@ -223,13 +241,15 @@ export class AtmosphereRenderer {
     if (sunAltDeg < 3) {
       const starVis = clamp((3 - sunAltDeg) / 12, 0, 1) * (1 - cloudBlock * 0.85);
       if (starVis > 0.04) {
-        this.stars.forEach((s) => {
+        const starStep = this.isMobile ? 2 : 1;
+        for (let si = 0; si < this.stars.length; si += starStep) {
+          const s = this.stars[si];
           const twinkle = 0.55 + 0.45 * Math.sin(timeSec * s.speed + s.phase);
           ctx.fillStyle = `rgba(226, 238, 255, ${(starVis * twinkle * 0.85).toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
           ctx.fill();
-        });
+        }
       }
     }
 
@@ -359,7 +379,8 @@ export class AtmosphereRenderer {
       low: { cov: cloudLow, color: isDay ? [122, 138, 164] : [26, 36, 56], alphaMax: 0.72 }
     };
 
-    this.clouds.forEach((c) => {
+    this.clouds.forEach((c, cIdx) => {
+      if (this.isMobile && cIdx % 2 === 1) return;
       const cfg = layerMap[c.layer];
       c.x += dirSign * (c.baseSpeed * windFactor * dt) / w;
       if (c.x > 1.25) c.x = -0.25;
@@ -391,7 +412,7 @@ export class AtmosphereRenderer {
 
     const isSnow = snowFraction >= 0.38;
     const intensity = clamp(precipMm / 4.5, 0.18, 1.0);
-    const activeCount = Math.floor(this.particles.length * intensity);
+    const activeCount = Math.floor(this.particles.length * intensity * (this.isMobile ? 0.5 : 1));
     const dirSign = windDirDeg > 180 ? 1 : -1;
     const windPx = dirSign * clamp(windKmh * 6.5, 10, 420);
     const cLower = String(crystalType || '').toLowerCase();

@@ -9,6 +9,17 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
+  <!-- Launch Splash Overlay (2.6s min display + 450ms fade-out, consistent across cold boot & OTA) -->
+  <div id="atmos-launch-splash" class="atmos-launch-splash" aria-hidden="true" style="position:fixed;inset:0;z-index:9999;background:#070d19;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity 0.45s ease;">
+    <img src="./assets/icon.png" alt="Gemini Atmos" class="splash-logo-img" style="width:92px;height:92px;border-radius:22px;box-shadow:0 16px 40px rgba(56,189,248,0.28);" onerror="this.style.display='none'" />
+    <div class="splash-brand-title" style="font-size:24px;font-weight:600;letter-spacing:-0.3px;color:#ffffff;">Gemini Atmos</div>
+    <div class="splash-brand-sub" style="font-size:12px;color:rgba(255,255,255,0.62);letter-spacing:0.06em;text-transform:uppercase;">Operasyonel Meteoroloji İstasyonu</div>
+    <div class="splash-progress-track" style="width:168px;height:3px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;margin-top:6px;">
+      <div class="splash-progress-bar"></div>
+    </div>
+  </div>
+  <script>window.__atmosSplashStart = performance.now();</script>
+
   <!-- Fullscreen Dynamic Atmospheric Sky Canvas -->
   <canvas id="atmosphere-canvas" class="fullscreen-sky-canvas"></canvas>
   <div class="sky-scrim" aria-hidden="true"></div>

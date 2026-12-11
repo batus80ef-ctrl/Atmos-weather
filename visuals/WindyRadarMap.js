@@ -109,6 +109,8 @@ export class WindyRadarMap {
     this.width = 800;
     this.height = 460;
     this.inViewport = true;
+    this.tabActive = false;
+    this.initialized = false;
 
     this.trailCanvas = document.createElement('canvas');
     this.trailCtx = this.trailCanvas.getContext('2d');
@@ -116,12 +118,29 @@ export class WindyRadarMap {
     this.scalarCtx = this.scalarCanvas.getContext('2d');
     this.scalarDirty = true;
 
-    this._initLeaflet();
-    this._bindEvents();
-    this.resize();
-    this._initParticles(680);
-    this._loadRainViewer();
-    this._scheduleGridFetch(250);
+    this._initParticles(window.innerWidth < 768 ? 340 : 680);
+  }
+
+  setTabActive(active) {
+    this.tabActive = Boolean(active);
+    if (this.tabActive) {
+      if (!this.initialized) {
+        this.initialized = true;
+        this._initLeaflet();
+        this._bindEvents();
+        this._loadRainViewer();
+        this._scheduleGridFetch(150);
+      }
+      this.resize();
+      if (this.map) {
+        this.map.setView([this.centerLat, this.centerLon], Math.round(this.zoom), { animate: false });
+      }
+      this.lastTs = 0;
+      this.start();
+    } else if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
   }
 
   _initLeaflet() {
@@ -236,7 +255,7 @@ export class WindyRadarMap {
           cancelAnimationFrame(this.rafId);
           this.rafId = null;
         }
-      } else if (this.inViewport && !this.rafId) {
+      } else if (this.inViewport && this.tabActive && !this.rafId) {
         this.lastTs = 0;
         this.start();
       }
@@ -257,7 +276,7 @@ export class WindyRadarMap {
               cancelAnimationFrame(this.rafId);
               this.rafId = null;
             }
-          } else if (!document.hidden && !this.rafId) {
+          } else if (!document.hidden && this.tabActive && !this.rafId) {
             this.lastTs = 0;
             this.start();
           }
@@ -386,6 +405,7 @@ export class WindyRadarMap {
   }
 
   _scheduleGridFetch(delayMs = 600) {
+    if (!this.initialized) return;
     clearTimeout(this.gridFetchTimer);
     this.gridFetchTimer = setTimeout(() => this._refreshSynopticGrid(), delayMs);
   }
@@ -549,7 +569,7 @@ export class WindyRadarMap {
       this.map.invalidateSize({ animate: false });
     }
     const rect = this.wrapEl.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.width = Math.max(320, rect.width);
     this.height = Math.max(300, rect.height);
     this.canvas.width = Math.floor(this.width * dpr);
@@ -1094,8 +1114,10 @@ export class WindyRadarMap {
     }
 
     ctx.save();
-    ctx.shadowBlur = 7;
-    ctx.shadowColor = 'rgba(45, 212, 191, 0.38)';
+    if (this.width >= 768) {
+      ctx.shadowBlur = 7;
+      ctx.shadowColor = 'rgba(45, 212, 191, 0.38)';
+    }
     ctx.drawImage(this.trailCanvas, 0, 0);
     ctx.restore();
   }
@@ -1225,9 +1247,9 @@ export class WindyRadarMap {
   }
 
   start() {
-    if (this.rafId || document.hidden || !this.inViewport) return;
+    if (this.rafId || document.hidden || !this.inViewport || !this.tabActive) return;
     const loop = (ts) => {
-      if (document.hidden || !this.inViewport) {
+      if (document.hidden || !this.inViewport || !this.tabActive) {
         this.rafId = null;
         return;
       }

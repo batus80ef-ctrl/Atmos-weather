@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-11T22:37:58.224Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-11T23:11:24.020Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -3622,6 +3622,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this.lastTs = 0;
           this.paused = false;
           this.inViewport = true;
+          this.isScrolling = false;
+          this.isMobile = false;
+          this.frameIntervalMs = 1e3 / 28;
+          this._scrollTimer = null;
           this.state = {
             sunAltDeg: -12,
             sunAzDeg: 180,
@@ -3658,6 +3662,14 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this.boltPoints = [];
           this._resizeHandler = () => this.resize();
           window.addEventListener("resize", this._resizeHandler);
+          this._scrollHandler = () => {
+            this.isScrolling = true;
+            clearTimeout(this._scrollTimer);
+            this._scrollTimer = setTimeout(() => {
+              this.isScrolling = false;
+            }, 140);
+          };
+          window.addEventListener("scroll", this._scrollHandler, { passive: true });
           this._visHandler = () => {
             if (document.hidden) {
               if (this.rafId) {
@@ -3727,9 +3739,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           if (!this.canvas) return;
           const isFixedFull = window.getComputedStyle(this.canvas).position === "fixed";
           const rect = !isFixedFull && this.canvas.parentElement ? this.canvas.parentElement.getBoundingClientRect() : { width: window.innerWidth, height: window.innerHeight };
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           this.width = Math.max(320, rect.width || window.innerWidth);
           this.height = Math.max(240, rect.height || window.innerHeight);
+          this.isMobile = this.width < 768;
           this.canvas.width = Math.floor(this.width * dpr);
           this.canvas.height = Math.floor(this.height * dpr);
           this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3744,9 +3757,11 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
               this.rafId = null;
               return;
             }
-            const dt = this.lastTs ? Math.min(0.05, (ts - this.lastTs) / 1e3) : 0.016;
-            this.lastTs = ts;
-            this.render(this.paused ? 0 : dt, ts / 1e3);
+            if (!this.isScrolling && (!this.lastTs || ts - this.lastTs >= this.frameIntervalMs)) {
+              const dt = this.lastTs ? Math.min(0.06, (ts - this.lastTs) / 1e3) : 0.036;
+              this.lastTs = ts;
+              this.render(this.paused ? 0 : dt, ts / 1e3);
+            }
             this.rafId = requestAnimationFrame(tick);
           };
           this.rafId = requestAnimationFrame(tick);
@@ -3757,8 +3772,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             this.rafId = null;
           }
           if (this._io) this._io.disconnect();
+          clearTimeout(this._scrollTimer);
           document.removeEventListener("visibilitychange", this._visHandler);
           window.removeEventListener("resize", this._resizeHandler);
+          window.removeEventListener("scroll", this._scrollHandler);
         }
         _skyColors(sunAlt, overcastFrac) {
           let top, mid, hor;
@@ -3799,13 +3816,15 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           if (sunAltDeg < 3) {
             const starVis = clamp((3 - sunAltDeg) / 12, 0, 1) * (1 - cloudBlock * 0.85);
             if (starVis > 0.04) {
-              this.stars.forEach((s2) => {
+              const starStep = this.isMobile ? 2 : 1;
+              for (let si = 0; si < this.stars.length; si += starStep) {
+                const s2 = this.stars[si];
                 const twinkle = 0.55 + 0.45 * Math.sin(timeSec * s2.speed + s2.phase);
                 ctx.fillStyle = `rgba(226, 238, 255, ${(starVis * twinkle * 0.85).toFixed(3)})`;
                 ctx.beginPath();
                 ctx.arc(s2.x * w, s2.y * h, s2.r, 0, Math.PI * 2);
                 ctx.fill();
-              });
+              }
             }
           }
           if (moonAltDeg > -4) {
@@ -3917,7 +3936,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             mid: { cov: cloudMid, color: isDay ? [172, 192, 218] : [44, 58, 86], alphaMax: 0.5 },
             low: { cov: cloudLow, color: isDay ? [122, 138, 164] : [26, 36, 56], alphaMax: 0.72 }
           };
-          this.clouds.forEach((c) => {
+          this.clouds.forEach((c, cIdx) => {
+            if (this.isMobile && cIdx % 2 === 1) return;
             const cfg = layerMap[c.layer];
             c.x += dirSign * (c.baseSpeed * windFactor * dt) / w;
             if (c.x > 1.25) c.x = -0.25;
@@ -3944,7 +3964,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           if (precipMm < 0.03) return;
           const isSnow = snowFraction >= 0.38;
           const intensity = clamp(precipMm / 4.5, 0.18, 1);
-          const activeCount = Math.floor(this.particles.length * intensity);
+          const activeCount = Math.floor(this.particles.length * intensity * (this.isMobile ? 0.5 : 1));
           const dirSign = windDirDeg > 180 ? 1 : -1;
           const windPx = dirSign * clamp(windKmh * 6.5, 10, 420);
           const cLower = String(crystalType || "").toLowerCase();
@@ -4207,17 +4227,35 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this.width = 800;
           this.height = 460;
           this.inViewport = true;
+          this.tabActive = false;
+          this.initialized = false;
           this.trailCanvas = document.createElement("canvas");
           this.trailCtx = this.trailCanvas.getContext("2d");
           this.scalarCanvas = document.createElement("canvas");
           this.scalarCtx = this.scalarCanvas.getContext("2d");
           this.scalarDirty = true;
-          this._initLeaflet();
-          this._bindEvents();
-          this.resize();
-          this._initParticles(680);
-          this._loadRainViewer();
-          this._scheduleGridFetch(250);
+          this._initParticles(window.innerWidth < 768 ? 340 : 680);
+        }
+        setTabActive(active) {
+          this.tabActive = Boolean(active);
+          if (this.tabActive) {
+            if (!this.initialized) {
+              this.initialized = true;
+              this._initLeaflet();
+              this._bindEvents();
+              this._loadRainViewer();
+              this._scheduleGridFetch(150);
+            }
+            this.resize();
+            if (this.map) {
+              this.map.setView([this.centerLat, this.centerLon], Math.round(this.zoom), { animate: false });
+            }
+            this.lastTs = 0;
+            this.start();
+          } else if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = null;
+          }
         }
         _initLeaflet() {
           if (typeof window.L === "undefined" || !this.leafletHost) return;
@@ -4315,7 +4353,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
                 cancelAnimationFrame(this.rafId);
                 this.rafId = null;
               }
-            } else if (this.inViewport && !this.rafId) {
+            } else if (this.inViewport && this.tabActive && !this.rafId) {
               this.lastTs = 0;
               this.start();
             }
@@ -4334,7 +4372,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
                     cancelAnimationFrame(this.rafId);
                     this.rafId = null;
                   }
-                } else if (!document.hidden && !this.rafId) {
+                } else if (!document.hidden && this.tabActive && !this.rafId) {
                   this.lastTs = 0;
                   this.start();
                 }
@@ -4447,6 +4485,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this.scalarDirty = true;
         }
         _scheduleGridFetch(delayMs = 600) {
+          if (!this.initialized) return;
           clearTimeout(this.gridFetchTimer);
           this.gridFetchTimer = setTimeout(() => this._refreshSynopticGrid(), delayMs);
         }
@@ -4593,7 +4632,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             this.map.invalidateSize({ animate: false });
           }
           const rect = this.wrapEl.getBoundingClientRect();
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           this.width = Math.max(320, rect.width);
           this.height = Math.max(300, rect.height);
           this.canvas.width = Math.floor(this.width * dpr);
@@ -5059,8 +5098,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             }
           }
           ctx.save();
-          ctx.shadowBlur = 7;
-          ctx.shadowColor = "rgba(45, 212, 191, 0.38)";
+          if (this.width >= 768) {
+            ctx.shadowBlur = 7;
+            ctx.shadowColor = "rgba(45, 212, 191, 0.38)";
+          }
           ctx.drawImage(this.trailCanvas, 0, 0);
           ctx.restore();
         }
@@ -5170,9 +5211,9 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           }
         }
         start() {
-          if (this.rafId || document.hidden || !this.inViewport) return;
+          if (this.rafId || document.hidden || !this.inViewport || !this.tabActive) return;
           const loop = (ts) => {
-            if (document.hidden || !this.inViewport) {
+            if (document.hidden || !this.inViewport || !this.tabActive) {
               this.rafId = null;
               return;
             }
@@ -18058,6 +18099,44 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     }
   });
 
+  // node_modules/@capacitor/splash-screen/dist/esm/definitions.js
+  var init_definitions5 = __esm({
+    "node_modules/@capacitor/splash-screen/dist/esm/definitions.js"() {
+    }
+  });
+
+  // node_modules/@capacitor/splash-screen/dist/esm/web.js
+  var web_exports5 = {};
+  __export(web_exports5, {
+    SplashScreenWeb: () => SplashScreenWeb
+  });
+  var SplashScreenWeb;
+  var init_web5 = __esm({
+    "node_modules/@capacitor/splash-screen/dist/esm/web.js"() {
+      init_dist();
+      SplashScreenWeb = class extends WebPlugin {
+        async show(_options) {
+          return void 0;
+        }
+        async hide(_options) {
+          return void 0;
+        }
+      };
+    }
+  });
+
+  // node_modules/@capacitor/splash-screen/dist/esm/index.js
+  var SplashScreen;
+  var init_esm5 = __esm({
+    "node_modules/@capacitor/splash-screen/dist/esm/index.js"() {
+      init_dist();
+      init_definitions5();
+      SplashScreen = registerPlugin("SplashScreen", {
+        web: () => Promise.resolve().then(() => (init_web5(), web_exports5)).then((m) => new m.SplashScreenWeb())
+      });
+    }
+  });
+
   // services/nativeBridge.js
   function isNativeAndroid() {
     try {
@@ -18169,6 +18248,13 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       return null;
     }
   }
+  async function hideNativeSplash(fadeOutDuration = 350) {
+    if (!isNativeAndroid()) return;
+    try {
+      await SplashScreen.hide({ fadeOutDuration });
+    } catch {
+    }
+  }
   var init_nativeBridge = __esm({
     "services/nativeBridge.js"() {
       init_dist();
@@ -18176,6 +18262,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       init_esm2();
       init_esm3();
       init_esm4();
+      init_esm5();
     }
   });
 
@@ -18511,7 +18598,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         renderWindCompass(windKmh, gustKmh, dirDeg) {
           const canvas = document.getElementById("wind-compass-canvas");
           if (!canvas) return;
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           const size = 170;
           canvas.width = size * dpr;
           canvas.height = size * dpr;
@@ -18594,7 +18681,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         renderBarometerDial(pressureHpa, delta3h) {
           const canvas = document.getElementById("barometer-dial-canvas");
           if (!canvas) return;
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           const size = 170;
           canvas.width = size * dpr;
           canvas.height = size * dpr;
@@ -18710,8 +18797,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           if (dryEl) dryEl.classList.add("hidden");
           const rect = canvas.parentElement.getBoundingClientRect();
           if (rect.width < 20) return;
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = Math.max(280, rect.width);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const w = Math.max(240, rect.width - 2);
           const h = 68;
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -18783,8 +18870,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           if (hours.length < 2) return;
           this._scrubState = { hours, activeIdx: clamp(activeOffset, 0, hours.length - 1), onSelectOffset };
           const drawScrub = (scrubIdx) => {
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            const w = Math.max(280, rect.width);
+            const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+            const w = Math.max(240, rect.width - 2);
             const h = 98;
             canvas.width = w * dpr;
             canvas.height = h * dpr;
@@ -19188,8 +19275,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const canvas = document.getElementById("sounding-canvas");
           if (!canvas) return;
           const rect = canvas.parentElement.getBoundingClientRect();
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = Math.max(300, rect.width - 4);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const w = Math.max(240, rect.width - 2);
           const h = this.soundingMode === "skewt" ? 285 : 250;
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -19476,8 +19563,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const canvas = document.getElementById("snow-chart-canvas");
           if (!canvas) return;
           const rect = canvas.parentElement.getBoundingClientRect();
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = Math.max(300, rect.width - 4);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const w = Math.max(240, rect.width - 2);
           const h = 230;
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -19598,8 +19685,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const canvas = document.getElementById("temp-chart-canvas");
           if (!canvas) return;
           const rect = canvas.parentElement.getBoundingClientRect();
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = Math.max(300, rect.width - 4);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const w = Math.max(240, rect.width - 2);
           const h = 230;
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -19694,7 +19781,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         renderWindRose(analysis) {
           const canvas = document.getElementById("windrose-canvas");
           if (!canvas) return;
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           const size = 230;
           canvas.width = size * dpr;
           canvas.height = size * dpr;
@@ -19747,8 +19834,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const canvas = document.getElementById("press-rh-canvas");
           if (!canvas) return;
           const rect = canvas.parentElement.getBoundingClientRect();
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = Math.max(280, rect.width - 4);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const w = Math.max(240, rect.width - 2);
           const h = 230;
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -19961,9 +20048,9 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             host.appendChild(canvas);
           }
           const rect = host.getBoundingClientRect();
-          const w = Math.max(300, rect.width);
-          const h = Math.max(240, rect.height);
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const w = Math.max(240, rect.width);
+          const h = Math.max(220, rect.height);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           canvas.width = w * dpr;
           canvas.height = h * dpr;
           const ctx = canvas.getContext("2d");
@@ -20113,8 +20200,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const canvas = document.getElementById("route-chart-canvas");
           if (!canvas || !routeReport?.waypoints?.length) return;
           const rect = canvas.parentElement.getBoundingClientRect();
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = Math.max(300, rect.width - 4);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const w = Math.max(240, rect.width - 2);
           const h = 230;
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -20300,8 +20387,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const canvas = document.getElementById("cross-section-canvas");
           if (!canvas || !routeReport?.waypoints?.length) return;
           const rect = canvas.parentElement.getBoundingClientRect();
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = Math.max(320, rect.width - 4);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const w = Math.max(240, rect.width - 2);
           const h = 270;
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -20480,8 +20567,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const canvas = document.getElementById("warroom-canvas");
           if (!canvas || !analysis?.warRoom) return;
           const rect = canvas.parentElement.getBoundingClientRect();
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const w = Math.max(320, rect.width - 4);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const w = Math.max(240, rect.width - 2);
           const h = 330;
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -21410,8 +21497,29 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         sentinelRules: SENTINEL_PRESET_RULES.map((r) => ({ ...r, thresholds: { ...r.thresholds } })),
         matrixRows: [],
         prevLocationSnap: null,
-        whatIfModified: false
+        whatIfModified: false,
+        dirtyTabs: { overview: true, radar: true, atmosphere: true, route: true },
+        dirtyAnalog: true,
+        dirtyMatrix: true,
+        dirtyRoute: true
       };
+      function hideLaunchSplashWhenReady() {
+        const splash = document.getElementById("atmos-launch-splash");
+        if (!splash || splash.dataset.dismissed === "1") return;
+        const startMs = typeof window.__atmosSplashStart === "number" ? window.__atmosSplashStart : 0;
+        const elapsed = performance.now() - startMs;
+        const remaining = Math.max(0, 2600 - elapsed);
+        setTimeout(() => {
+          if (splash.dataset.dismissed === "1") return;
+          splash.dataset.dismissed = "1";
+          splash.style.opacity = "0";
+          splash.style.pointerEvents = "none";
+          hideNativeSplash(450);
+          setTimeout(() => {
+            splash.style.display = "none";
+          }, 460);
+        }, remaining);
+      }
       function updateSimulationBanner() {
         const banner = document.getElementById("sim-active-banner");
         if (!banner) return;
@@ -21591,73 +21699,80 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       }
       function renderAllSections() {
         if (!state.analysis || !state.bundle) return;
+        state.dirtyTabs = { overview: true, radar: true, atmosphere: true, route: true };
         syncVisualsAtOffset(state.timelineOffset);
-        ui.renderHourlyAndDailyStrips(state.analysis, state.timelineOffset, (off) => {
-          state.timelineOffset = off;
-          const slider = document.getElementById("timeline-slider");
-          if (slider) slider.value = String(off);
-          syncVisualsAtOffset(off);
-        });
-        ui.renderAtmosphereGauges(state.analysis, state.bundle);
-        ui.renderSnowAndBriefing(state.analysis);
-        ui.renderSectorTelemetry(state.analysis);
-        ui.renderVerticalSounding(state.analysis);
-        ui.renderSnowAndPrecipChart(state.analysis);
-        ui.renderTempEnsembleChart(state.analysis);
-        ui.renderWarRoomChart(state.analysis);
-        ui.renderTimelineBookmarks(state.analysis.criticalBookmarks, (off) => jumpToTimelineOffset(off));
-        renderSentinelPanel();
-        ui.renderWindRose(state.analysis);
-        ui.renderPressureHumidityChart(state.analysis);
-        ui.renderCelestialDome(state.analysis);
         ui.renderModelsAndVerification(state.analysis, state.bundle);
-        if (state.matrixRows.length > 0) {
-          ui.renderOperationsMatrix(
-            state.matrixRows,
-            state.location.name,
-            (r) => loadLocation(r.latitude, r.longitude, r.name, r.elevation)
-          );
-        }
         if (whatIf) whatIf.syncFromAnalysis(state.analysis);
-        if (state.analog) ui.renderHistoricalAnalog(state.analog);
-        if (state.routeReport) {
-          ui.renderRouteProfile(state.routeReport, {
-            onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
-            onApplyRecommendedDeparture: (depMs) => {
-              state.routeDepartureMs = depMs;
-              const dtInp = document.getElementById("route-departure-input");
-              if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
-              runRouteAnalysis(state.routeOrigin, state.routeDest);
-            }
-          });
-        }
+        renderActiveTabCanvases();
       }
       function renderActiveTabCanvases() {
         if (!state.analysis) return;
-        if (state.activeTab === "overview") {
+        const tab = state.activeTab;
+        if (tab === "overview") {
+          if (state.dirtyTabs.overview) {
+            ui.renderHourlyAndDailyStrips(state.analysis, state.timelineOffset, (off) => {
+              state.timelineOffset = off;
+              const slider = document.getElementById("timeline-slider");
+              if (slider) slider.value = String(off);
+              syncVisualsAtOffset(off);
+            });
+            ui.renderAtmosphereGauges(state.analysis, state.bundle);
+            ui.renderSnowAndBriefing(state.analysis);
+            ui.renderSectorTelemetry(state.analysis);
+            ui.renderCelestialDome(state.analysis);
+            state.dirtyTabs.overview = false;
+          }
           ui.renderNowcast60m(state.analysis, state.timelineOffset);
           ui.renderHourlyScrubCanvas(state.analysis, state.timelineOffset, (off) => jumpToTimelineOffset(off));
           ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
-        } else if (state.activeTab === "radar") {
+        } else if (tab === "radar") {
+          if (state.dirtyTabs.radar) {
+            ui.renderTimelineBookmarks(state.analysis.criticalBookmarks, (off) => jumpToTimelineOffset(off));
+            state.dirtyTabs.radar = false;
+          }
           if (radarMap) radarMap.resize();
-        } else if (state.activeTab === "atmosphere") {
-          ui.renderVerticalSounding(state.analysis);
-          ui.renderSnowAndPrecipChart(state.analysis);
-          ui.renderWarRoomChart(state.analysis);
-          ui.renderTempEnsembleChart(state.analysis);
-          ui.renderWindRose(state.analysis);
-          ui.renderPressureHumidityChart(state.analysis);
-        } else if (state.activeTab === "route") {
-          if (state.routeReport) {
-            ui.renderRouteProfile(state.routeReport, {
-              onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
-              onApplyRecommendedDeparture: (depMs) => {
-                state.routeDepartureMs = depMs;
-                const dtInp = document.getElementById("route-departure-input");
-                if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
-                runRouteAnalysis(state.routeOrigin, state.routeDest);
-              }
-            });
+        } else if (tab === "atmosphere") {
+          if (state.dirtyTabs.atmosphere) {
+            ui.renderVerticalSounding(state.analysis);
+            ui.renderSnowAndPrecipChart(state.analysis);
+            ui.renderWarRoomChart(state.analysis);
+            ui.renderTempEnsembleChart(state.analysis);
+            ui.renderWindRose(state.analysis);
+            ui.renderPressureHumidityChart(state.analysis);
+            if (state.analog) ui.renderHistoricalAnalog(state.analog);
+            state.dirtyTabs.atmosphere = false;
+          }
+          if (state.dirtyAnalog) {
+            loadAnalogForCurrentLocation();
+          }
+        } else if (tab === "route") {
+          if (state.dirtyTabs.route) {
+            renderSentinelPanel();
+            if (state.matrixRows.length > 0) {
+              ui.renderOperationsMatrix(
+                state.matrixRows,
+                state.location.name,
+                (r) => loadLocation(r.latitude, r.longitude, r.name, r.elevation)
+              );
+            }
+            if (state.routeReport) {
+              ui.renderRouteProfile(state.routeReport, {
+                onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
+                onApplyRecommendedDeparture: (depMs) => {
+                  state.routeDepartureMs = depMs;
+                  const dtInp = document.getElementById("route-departure-input");
+                  if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
+                  runRouteAnalysis(state.routeOrigin, state.routeDest);
+                }
+              });
+            }
+            state.dirtyTabs.route = false;
+          }
+          if (state.dirtyMatrix) {
+            refreshOperationsMatrix();
+          }
+          if (state.dirtyRoute) {
+            runRouteAnalysis(state.routeOrigin, state.routeDest);
           }
         }
       }
@@ -21671,6 +21786,9 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         document.querySelectorAll(".tab-panel").forEach((panel) => {
           panel.classList.toggle("active", panel.id === `tab-${state.activeTab}`);
         });
+        if (radarMap) {
+          radarMap.setTabActive(state.activeTab === "radar");
+        }
         requestAnimationFrame(() => renderActiveTabCanvases());
       }
       async function refreshSavedCitiesDrawer() {
@@ -21704,6 +21822,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         });
       }
       async function refreshOperationsMatrix() {
+        state.dirtyMatrix = false;
         const matrixNames = ["\u0130stanbul", "Ankara", "Bolu Da\u011F\u0131 Ge\xE7idi", "Erzurum", "Uluda\u011F (Bursa)", "Antalya"];
         const targets = matrixNames.map((n) => PRESET_LOCATIONS.find((p) => p.name === n)).filter(Boolean);
         if (state.location && !targets.some((t) => t.name === state.location.name)) {
@@ -21738,6 +21857,23 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           (r) => loadLocation(r.latitude, r.longitude, r.name, r.elevation)
         );
       }
+      async function loadAnalogForCurrentLocation() {
+        if (!state.analysis || !state.location) return;
+        state.dirtyAnalog = false;
+        const analogWrap = document.getElementById("historical-analog-wrap");
+        if (analogWrap) {
+          analogWrap.innerHTML = `<p class="panel-sub">Son 10 y\u0131l\u0131n ayn\u0131 takvim penceresi kosin\xFCs benzerli\u011Fiyle taran\u0131yor...</p>`;
+        }
+        const analog = await findHistoricalClimateTwin(
+          state.location.latitude,
+          state.location.longitude,
+          state.location.name,
+          state.analysis.ensemble,
+          state.analysis.nowIdx
+        );
+        state.analog = analog;
+        ui.renderHistoricalAnalog(analog);
+      }
       async function loadLocation(lat, lon, name = null, elevationHint = null) {
         if (state.analysis) {
           state.prevLocationSnap = {
@@ -21765,6 +21901,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         state.bundle = bundle;
         state.analysis = runAIForecastAnalysis(bundle, state.location.name, null);
         state.timelineOffset = 0;
+        state.dirtyAnalog = true;
+        state.dirtyMatrix = true;
         const slider = document.getElementById("timeline-slider");
         if (slider) slider.value = "0";
         if (elevInput) elevInput.placeholder = `Rak\u0131m (${Math.round(bundle.elevation)}m)`;
@@ -21772,22 +21910,15 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         if (state.prevLocationSnap) {
           updateSynopticDeltaDisplay(state.analysis.nowIdx, true);
         }
-        refreshOperationsMatrix();
-        const analogWrap = document.getElementById("historical-analog-wrap");
-        if (analogWrap) {
-          analogWrap.innerHTML = `<p class="panel-sub">Son 10 y\u0131l\u0131n ayn\u0131 takvim penceresi kosin\xFCs benzerli\u011Fiyle taran\u0131yor...</p>`;
+        if (state.activeTab === "route") {
+          refreshOperationsMatrix();
         }
-        const analog = await findHistoricalClimateTwin(
-          lat,
-          lon,
-          state.location.name,
-          state.analysis.ensemble,
-          state.analysis.nowIdx
-        );
-        state.analog = analog;
-        ui.renderHistoricalAnalog(analog);
+        if (state.activeTab === "atmosphere") {
+          loadAnalogForCurrentLocation();
+        }
       }
       async function runRouteAnalysis(originObj, destObj, opts = {}) {
+        state.dirtyRoute = false;
         state.routeOrigin = originObj;
         state.routeDest = destObj;
         if (opts.routeIndex !== void 0) state.routeIndex = opts.routeIndex;
@@ -22271,7 +22402,9 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           }
         });
         updateMapLegend(radarMap.activeLayer);
-        radarMap.start();
+        if (state.activeTab === "radar") {
+          radarMap.setTabActive(true);
+        }
         whatIf = new WhatIfSimulator(document.getElementById("whatif-container"), {
           formatTemp: (c) => ui.fmtTemp(c),
           formatSpeed: (k) => ui.fmtSpeed(k),
@@ -22289,16 +22422,18 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
           }
         });
-        await loadLocation(
-          PRESET_LOCATIONS[0].latitude,
-          PRESET_LOCATIONS[0].longitude,
-          PRESET_LOCATIONS[0].name,
-          PRESET_LOCATIONS[0].elevation
-        );
-        runRouteAnalysis(
-          { lat: PRESET_LOCATIONS[0].latitude, lon: PRESET_LOCATIONS[0].longitude, name: PRESET_LOCATIONS[0].name },
-          { lat: PRESET_LOCATIONS[1].latitude, lon: PRESET_LOCATIONS[1].longitude, name: PRESET_LOCATIONS[1].name }
-        );
+        const splashFailsafe = setTimeout(hideLaunchSplashWhenReady, 5200);
+        try {
+          await loadLocation(
+            PRESET_LOCATIONS[0].latitude,
+            PRESET_LOCATIONS[0].longitude,
+            PRESET_LOCATIONS[0].name,
+            PRESET_LOCATIONS[0].elevation
+          );
+        } finally {
+          clearTimeout(splashFailsafe);
+          hideLaunchSplashWhenReady();
+        }
         setTimeout(() => {
           if (typeof window.__triggerOTACheck === "function") {
             window.__triggerOTACheck(false);

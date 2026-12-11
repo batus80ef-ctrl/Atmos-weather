@@ -391,7 +391,7 @@ export class DashboardUI {
   renderWindCompass(windKmh, gustKmh, dirDeg) {
     const canvas = document.getElementById('wind-compass-canvas');
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const size = 170;
     canvas.width = size * dpr;
     canvas.height = size * dpr;
@@ -489,7 +489,7 @@ export class DashboardUI {
   renderBarometerDial(pressureHpa, delta3h) {
     const canvas = document.getElementById('barometer-dial-canvas');
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const size = 170;
     canvas.width = size * dpr;
     canvas.height = size * dpr;
@@ -627,8 +627,8 @@ export class DashboardUI {
 
     const rect = canvas.parentElement.getBoundingClientRect();
     if (rect.width < 20) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(280, rect.width);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(240, rect.width - 2);
     const h = 68;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
@@ -709,8 +709,8 @@ export class DashboardUI {
     this._scrubState = { hours, activeIdx: clamp(activeOffset, 0, hours.length - 1), onSelectOffset };
 
     const drawScrub = (scrubIdx) => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(280, rect.width);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const w = Math.max(240, rect.width - 2);
       const h = 98;
       canvas.width = w * dpr;
       canvas.height = h * dpr;
@@ -1186,8 +1186,8 @@ export class DashboardUI {
     const canvas = document.getElementById('sounding-canvas');
     if (!canvas) return;
     const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(300, rect.width - 4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(240, rect.width - 2);
     const h = this.soundingMode === 'skewt' ? 285 : 250;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
@@ -1520,8 +1520,8 @@ export class DashboardUI {
     const canvas = document.getElementById('snow-chart-canvas');
     if (!canvas) return;
     const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(300, rect.width - 4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(240, rect.width - 2);
     const h = 230;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
@@ -1664,8 +1664,8 @@ export class DashboardUI {
     const canvas = document.getElementById('temp-chart-canvas');
     if (!canvas) return;
     const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(300, rect.width - 4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(240, rect.width - 2);
     const h = 230;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
@@ -1770,7 +1770,7 @@ export class DashboardUI {
   renderWindRose(analysis) {
     const canvas = document.getElementById('windrose-canvas');
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const size = 230;
     canvas.width = size * dpr;
     canvas.height = size * dpr;
@@ -1830,8 +1830,8 @@ export class DashboardUI {
     const canvas = document.getElementById('press-rh-canvas');
     if (!canvas) return;
     const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(280, rect.width - 4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(240, rect.width - 2);
     const h = 230;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
@@ -2071,9 +2071,9 @@ export class DashboardUI {
       host.appendChild(canvas);
     }
     const rect = host.getBoundingClientRect();
-    const w = Math.max(300, rect.width);
-    const h = Math.max(240, rect.height);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(240, rect.width);
+    const h = Math.max(220, rect.height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     const ctx = canvas.getContext('2d');
@@ -2253,8 +2253,8 @@ export class DashboardUI {
     if (!canvas || !routeReport?.waypoints?.length) return;
 
     const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(300, rect.width - 4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(240, rect.width - 2);
     const h = 230;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
@@ -2471,8 +2471,8 @@ export class DashboardUI {
     const canvas = document.getElementById('cross-section-canvas');
     if (!canvas || !routeReport?.waypoints?.length) return;
     const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(320, rect.width - 4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(240, rect.width - 2);
     const h = 270;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
@@ -2679,8 +2679,8 @@ export class DashboardUI {
     const canvas = document.getElementById('warroom-canvas');
     if (!canvas || !analysis?.warRoom) return;
     const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(320, rect.width - 4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(240, rect.width - 2);
     const h = 330;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
