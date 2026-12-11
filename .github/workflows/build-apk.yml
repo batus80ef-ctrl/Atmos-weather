@@ -50,8 +50,16 @@ jobs:
 
       - name: Package OTA Web Bundle
         run: |
-          (cd dist && zip -r ../ota-dist.zip .)
+          cat <<EOF > dist/ota-update.json
+          {
+            "version": "1.0.${{ github.run_number }}",
+            "buildNumber": ${{ github.run_number }},
+            "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "notes": "Gemini Atmos Operational Release v1.0.${{ github.run_number }} (Build #${{ github.run_number }})"
+          }
+          EOF
           cp dist/ota-update.json ./ota-update.json
+          cd dist && zip -r ../ota-dist.zip .
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -60,14 +68,12 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Publish OTA Bundle & APK to Latest Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: "Gemini Atmos Latest (v1.0.${{ github.run_number }})"
-          body: "Otomatik Android Debug APK ve canlı OTA web paketi (Build #${{ github.run_number }})."
-          files: |
-            ota-dist.zip
-            ota-update.json
-            android/app/build/outputs/apk/debug/app-debug.apk
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "OTA Release"
+          else
+            gh release edit latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "Otomatik Android Debug APK ve canlı OTA web paketi (Build #${{ github.run_number }})."
+          fi
+          gh release upload latest ota-dist.zip ota-update.json android/app/build/outputs/apk/debug/app-debug.apk --clobber

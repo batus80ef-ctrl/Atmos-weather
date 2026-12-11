@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-11T23:27:40.417Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-11T23:37:10.133Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21655,37 +21655,85 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     }
     return btoa(binary);
   }
+  function base64ToUint8(b64) {
+    const binary = atob(b64);
+    const len = binary.length;
+    const out = new Uint8Array(len);
+    for (let i2 = 0; i2 < len; i2++) {
+      out[i2] = binary.charCodeAt(i2);
+    }
+    return out;
+  }
   function getCurrentBuildNumber() {
     const stored = Number(localStorage.getItem(OTA_BUILD_KEY));
-    const baked = Number(window.__ATMOS_BUILD__?.buildNumber || 1);
-    return Math.max(Number.isFinite(stored) ? stored : 0, Number.isFinite(baked) ? baked : 1);
+    return Math.max(Number.isFinite(stored) ? stored : 0, Number.isFinite(APP_BUILD_NUMBER) ? APP_BUILD_NUMBER : 1);
+  }
+  function getCurrentVersionString() {
+    const curBuild = getCurrentBuildNumber();
+    if (window.__ATMOS_BUILD__?.version && Number(window.__ATMOS_BUILD__?.buildNumber) >= curBuild) {
+      return String(window.__ATMOS_BUILD__.version);
+    }
+    return `1.0.${curBuild}`;
   }
   async function checkForOTAUpdate() {
+    const bust = Date.now();
+    const bridge = typeof window !== "undefined" ? window.AndroidNativeBridge : null;
     try {
-      const res = await fetch(RELEASES_LATEST_API, {
-        headers: { Accept: "application/vnd.github+json" }
-      });
-      if (!res.ok) return { available: false, reason: `HTTP ${res.status}` };
-      const release = await res.json();
-      const assets = Array.isArray(release.assets) ? release.assets : [];
-      const metaAsset = assets.find((a) => a.name === "ota-update.json");
-      const zipAsset = assets.find((a) => a.name === "ota-dist.zip");
-      if (!metaAsset || !zipAsset) {
-        return { available: false, reason: "No OTA assets yet" };
+      let meta = null;
+      let zipUrl = `${REPO_BASE}/ota-dist.zip?t=${bust}`;
+      if (bridge && typeof bridge.fetchTextNative === "function") {
+        const rawJson = bridge.fetchTextNative(`${REPO_BASE}/ota-update.json?t=${bust}`);
+        if (rawJson && rawJson.trim().startsWith("{")) {
+          meta = JSON.parse(rawJson);
+        }
       }
-      const metaRes = await fetch(metaAsset.browser_download_url, { cache: "no-store" });
-      if (!metaRes.ok) return { available: false, reason: "ota-update.json unreachable" };
-      const meta = await metaRes.json();
+      if (!meta) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6e3);
+        try {
+          const res = await fetch(`${RELEASES_LATEST_API}?t=${bust}`, {
+            headers: { Accept: "application/vnd.github+json" },
+            cache: "no-store",
+            signal: controller.signal
+          });
+          clearTimeout(timer);
+          if (!res.ok) return { available: false, reason: `HTTP ${res.status}` };
+          const release = await res.json();
+          const assets = Array.isArray(release.assets) ? release.assets : [];
+          const metaAsset = assets.find((a) => a.name === "ota-update.json");
+          const zipAsset = assets.find((a) => a.name === "ota-dist.zip");
+          if (!metaAsset || !zipAsset) {
+            return { available: false, reason: "No OTA assets yet" };
+          }
+          zipUrl = `${zipAsset.browser_download_url}?t=${bust}`;
+          if (bridge && typeof bridge.fetchTextNative === "function") {
+            const txt = bridge.fetchTextNative(`${metaAsset.browser_download_url}?t=${bust}`);
+            if (txt) meta = JSON.parse(txt);
+          } else {
+            const metaRes = await fetch(`${metaAsset.browser_download_url}?t=${bust}`, {
+              cache: "no-store",
+              signal: controller.signal
+            });
+            if (metaRes.ok) meta = await metaRes.json();
+          }
+        } catch (err2) {
+          clearTimeout(timer);
+          return { available: false, reason: err2?.message || "Offline" };
+        }
+      }
+      if (!meta || !Number.isFinite(Number(meta.buildNumber))) {
+        return { available: false, reason: "Invalid ota-update.json" };
+      }
       const curBuild = getCurrentBuildNumber();
-      const nextBuild = Number(meta.buildNumber || 0);
+      const nextBuild = Number(meta.buildNumber);
       if (nextBuild > curBuild) {
         return {
           available: true,
           currentBuild: curBuild,
           nextBuild,
           version: meta.version || `1.0.${nextBuild}`,
-          zipUrl: zipAsset.browser_download_url,
-          notes: meta.notes || release.name || ""
+          zipUrl,
+          notes: meta.notes || ""
         };
       }
       return { available: false, currentBuild: curBuild, latestBuild: nextBuild, upToDate: true };
@@ -21696,17 +21744,32 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
   async function applyOTAUpdate(updateInfo, onProgress = null) {
     if (!updateInfo?.zipUrl) throw new Error("Missing OTA zipUrl");
     if (onProgress) onProgress("\u0130ndiriliyor...", 15);
-    const res = await fetch(updateInfo.zipUrl, { cache: "no-store" });
-    if (!res.ok) throw new Error(`ZIP indirilemedi (HTTP ${res.status})`);
-    const arrBuf = await res.arrayBuffer();
+    const bust = Date.now();
+    const targetUrl = updateInfo.zipUrl.includes("?t=") ? updateInfo.zipUrl : `${updateInfo.zipUrl}${updateInfo.zipUrl.includes("?") ? "&" : "?"}t=${bust}`;
+    let zipBytes = null;
+    const bridge = typeof window !== "undefined" ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.downloadBinaryBase64 === "function") {
+      const b64 = bridge.downloadBinaryBase64(targetUrl);
+      if (b64 && b64.length > 100) {
+        zipBytes = base64ToUint8(b64);
+      }
+    }
+    if (!zipBytes) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15e3);
+      const res = await fetch(targetUrl, { cache: "no-store", signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(`ZIP indirilemedi (HTTP ${res.status})`);
+      zipBytes = new Uint8Array(await res.arrayBuffer());
+    }
     if (onProgress) onProgress("Paket a\xE7\u0131l\u0131yor (fflate)...", 45);
-    const unzipped = unzipSync(new Uint8Array(arrBuf));
+    const unzipped = unzipSync(zipBytes);
     const entries = Object.entries(unzipped).filter(([name]) => name && !name.endsWith("/"));
     if (!entries.length) throw new Error("Bo\u015F OTA ar\u015Fivi");
     if (Capacitor.isNativePlatform()) {
       let done = 0;
       for (const [rawPath, bytes] of entries) {
-        const cleanRel = rawPath.replace(/^dist\//, "").replace(/^\/+/, "");
+        const cleanRel = rawPath.replace(/^(?:\.?\/)+/, "").replace(/^dist\//i, "").replace(/^\/+/, "");
         if (!cleanRel || cleanRel.includes("..")) continue;
         await Filesystem.writeFile({
           path: `ota-dist/${cleanRel}`,
@@ -21722,16 +21785,23 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     }
     localStorage.setItem(OTA_BUILD_KEY, String(updateInfo.nextBuild));
     if (onProgress) onProgress("Tamamland\u0131, yeniden ba\u015Flat\u0131l\u0131yor...", 100);
-    setTimeout(() => window.location.reload(), 450);
+    setTimeout(() => {
+      if (bridge && typeof bridge.activateOtaAndReload === "function" && bridge.activateOtaAndReload()) {
+        return;
+      }
+      window.location.reload();
+    }, 450);
   }
-  var RELEASES_LATEST_API, OTA_BUILD_KEY;
+  var REPO_BASE, RELEASES_LATEST_API, OTA_BUILD_KEY, APP_BUILD_NUMBER;
   var init_otaUpdater = __esm({
     "services/otaUpdater.js"() {
       init_browser();
       init_dist();
       init_esm3();
+      REPO_BASE = "https://github.com/batus80ef-ctrl/Atmos-weather/releases/latest/download";
       RELEASES_LATEST_API = "https://api.github.com/repos/batus80ef-ctrl/Atmos-weather/releases/latest";
       OTA_BUILD_KEY = "atmos_ota_build_number";
+      APP_BUILD_NUMBER = Number(window.__ATMOS_BUILD__?.buildNumber || 1);
     }
   });
 
@@ -22440,21 +22510,64 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           });
         }
         let pendingUpdate = null;
+        let otaRunning = false;
         const otaBanner = document.getElementById("ota-update-banner");
         const otaText = document.getElementById("ota-banner-text");
         const otaInstallBtn = document.getElementById("ota-install-btn");
         const otaDismissBtn = document.getElementById("ota-dismiss-btn");
-        async function triggerOTACheck(manual = false) {
-          const info = await checkForOTAUpdate();
-          if (info.available && otaBanner && otaText) {
-            pendingUpdate = info;
-            otaText.textContent = `\u2728 Yeni S\xFCr\xFCm Mevcut (v${info.version} \u2022 #${info.nextBuild}) \u2014 \u015Eimdi G\xFCncelle`;
+        const topbarOtaBtn = document.getElementById("topbar-ota-btn");
+        if (topbarOtaBtn) {
+          topbarOtaBtn.textContent = `v${getCurrentVersionString()}`;
+        }
+        async function installUpdateNow(info) {
+          if (!info || otaRunning) return;
+          otaRunning = true;
+          if (otaInstallBtn) {
+            otaInstallBtn.disabled = true;
+            otaInstallBtn.style.display = "none";
+          }
+          if (otaBanner && otaText) {
             otaBanner.classList.remove("hidden");
+            otaText.textContent = `\u23EC Yeni S\xFCr\xFCm (v${info.version}) indiriliyor...`;
+          }
+          try {
+            await applyOTAUpdate(info, (msg, pct) => {
+              if (otaText) otaText.textContent = `\u23EC ${msg} (%${pct})`;
+            });
+          } catch (err2) {
+            otaRunning = false;
+            if (otaText) otaText.textContent = `G\xFCncelleme hatas\u0131: ${err2?.message || "Bilinmiyor"}`;
+            if (otaInstallBtn) {
+              otaInstallBtn.disabled = false;
+              otaInstallBtn.style.display = "";
+            }
+          }
+        }
+        async function triggerOTACheck(manual = false) {
+          if (otaRunning) return;
+          if (manual && topbarOtaBtn) {
+            topbarOtaBtn.textContent = `v${getCurrentVersionString()} \u27F3`;
+          }
+          const info = await checkForOTAUpdate();
+          if (topbarOtaBtn) {
+            topbarOtaBtn.textContent = `v${getCurrentVersionString()}`;
+          }
+          if (info.available) {
+            pendingUpdate = info;
+            if (isNativeAndroid()) {
+              await installUpdateNow(info);
+              return;
+            }
+            if (otaBanner && otaText) {
+              otaText.textContent = `\u2728 Yeni S\xFCr\xFCm Mevcut (v${info.version} \u2022 #${info.nextBuild}) \u2014 \u015Eimdi G\xFCncelle`;
+              if (otaInstallBtn) otaInstallBtn.style.display = "";
+              otaBanner.classList.remove("hidden");
+            }
             return;
           }
           if (manual && otaBanner && otaText) {
             pendingUpdate = null;
-            otaText.textContent = `\u2713 Uygulama g\xFCncel (Derleme #${getCurrentBuildNumber()})`;
+            otaText.textContent = `\u2713 Uygulama g\xFCncel (v${getCurrentVersionString()} \u2022 #${getCurrentBuildNumber()})`;
             if (otaInstallBtn) otaInstallBtn.style.display = "none";
             otaBanner.classList.remove("hidden");
             setTimeout(() => {
@@ -22465,18 +22578,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         }
         window.__triggerOTACheck = triggerOTACheck;
         if (otaInstallBtn) {
-          otaInstallBtn.addEventListener("click", async () => {
-            if (!pendingUpdate) return;
-            otaInstallBtn.disabled = true;
-            try {
-              await applyOTAUpdate(pendingUpdate, (msg, pct) => {
-                if (otaText) otaText.textContent = `\u23EC ${msg} (%${pct})`;
-              });
-            } catch (err2) {
-              if (otaText) otaText.textContent = `G\xFCncelleme hatas\u0131: ${err2.message}`;
-              otaInstallBtn.disabled = false;
-            }
-          });
+          otaInstallBtn.addEventListener("click", () => installUpdateNow(pendingUpdate));
         }
         if (otaDismissBtn && otaBanner) {
           otaDismissBtn.addEventListener("click", () => otaBanner.classList.add("hidden"));

@@ -23,6 +23,7 @@ import { WindyRadarMap } from './visuals/WindyRadarMap.js';
 import { WhatIfSimulator } from './components/WhatIfSimulator.js';
 import { DashboardUI } from './ui/dashboard.js';
 import {
+  isNativeAndroid,
   getNativeOrWebPosition,
   registerAndroidBackButton,
   initBarometerSensor,
@@ -32,7 +33,8 @@ import {
 import {
   checkForOTAUpdate,
   applyOTAUpdate,
-  getCurrentBuildNumber
+  getCurrentBuildNumber,
+  getCurrentVersionString
 } from './services/otaUpdater.js';
 
 const SAVED_CITIES_KEY = 'atmos_liquid_saved_cities_v1';
@@ -809,24 +811,72 @@ function setupUIEvents() {
     });
   }
 
-  // Live OTA Update Checker & Banner Controls
+  // Live OTA Update Checker, Auto-Updater & Version Badge Controls
   let pendingUpdate = null;
+  let otaRunning = false;
   const otaBanner = document.getElementById('ota-update-banner');
   const otaText = document.getElementById('ota-banner-text');
   const otaInstallBtn = document.getElementById('ota-install-btn');
   const otaDismissBtn = document.getElementById('ota-dismiss-btn');
+  const topbarOtaBtn = document.getElementById('topbar-ota-btn');
+
+  if (topbarOtaBtn) {
+    topbarOtaBtn.textContent = `v${getCurrentVersionString()}`;
+  }
+
+  async function installUpdateNow(info) {
+    if (!info || otaRunning) return;
+    otaRunning = true;
+    if (otaInstallBtn) {
+      otaInstallBtn.disabled = true;
+      otaInstallBtn.style.display = 'none';
+    }
+    if (otaBanner && otaText) {
+      otaBanner.classList.remove('hidden');
+      otaText.textContent = `⏬ Yeni Sürüm (v${info.version}) indiriliyor...`;
+    }
+    try {
+      await applyOTAUpdate(info, (msg, pct) => {
+        if (otaText) otaText.textContent = `⏬ ${msg} (%${pct})`;
+      });
+    } catch (err) {
+      otaRunning = false;
+      if (otaText) otaText.textContent = `Güncelleme hatası: ${err?.message || 'Bilinmiyor'}`;
+      if (otaInstallBtn) {
+        otaInstallBtn.disabled = false;
+        otaInstallBtn.style.display = '';
+      }
+    }
+  }
 
   async function triggerOTACheck(manual = false) {
+    if (otaRunning) return;
+    if (manual && topbarOtaBtn) {
+      topbarOtaBtn.textContent = `v${getCurrentVersionString()} ⟳`;
+    }
     const info = await checkForOTAUpdate();
-    if (info.available && otaBanner && otaText) {
+    if (topbarOtaBtn) {
+      topbarOtaBtn.textContent = `v${getCurrentVersionString()}`;
+    }
+
+    if (info.available) {
       pendingUpdate = info;
-      otaText.textContent = `✨ Yeni Sürüm Mevcut (v${info.version} • #${info.nextBuild}) — Şimdi Güncelle`;
-      otaBanner.classList.remove('hidden');
+      // On Android Capacitor runtime, automatically download & extract to Directory.Data/ota-dist and reload
+      if (isNativeAndroid()) {
+        await installUpdateNow(info);
+        return;
+      }
+      if (otaBanner && otaText) {
+        otaText.textContent = `✨ Yeni Sürüm Mevcut (v${info.version} • #${info.nextBuild}) — Şimdi Güncelle`;
+        if (otaInstallBtn) otaInstallBtn.style.display = '';
+        otaBanner.classList.remove('hidden');
+      }
       return;
     }
+
     if (manual && otaBanner && otaText) {
       pendingUpdate = null;
-      otaText.textContent = `✓ Uygulama güncel (Derleme #${getCurrentBuildNumber()})`;
+      otaText.textContent = `✓ Uygulama güncel (v${getCurrentVersionString()} • #${getCurrentBuildNumber()})`;
       if (otaInstallBtn) otaInstallBtn.style.display = 'none';
       otaBanner.classList.remove('hidden');
       setTimeout(() => {
@@ -839,18 +889,7 @@ function setupUIEvents() {
   window.__triggerOTACheck = triggerOTACheck;
 
   if (otaInstallBtn) {
-    otaInstallBtn.addEventListener('click', async () => {
-      if (!pendingUpdate) return;
-      otaInstallBtn.disabled = true;
-      try {
-        await applyOTAUpdate(pendingUpdate, (msg, pct) => {
-          if (otaText) otaText.textContent = `⏬ ${msg} (%${pct})`;
-        });
-      } catch (err) {
-        if (otaText) otaText.textContent = `Güncelleme hatası: ${err.message}`;
-        otaInstallBtn.disabled = false;
-      }
-    });
+    otaInstallBtn.addEventListener('click', () => installUpdateNow(pendingUpdate));
   }
   if (otaDismissBtn && otaBanner) {
     otaDismissBtn.addEventListener('click', () => otaBanner.classList.add('hidden'));
