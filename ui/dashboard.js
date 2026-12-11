@@ -179,10 +179,59 @@ export class DashboardUI {
     this._routeActiveReport = null;
     this._routeHoverIdx = null;
     this.sensorPressureHpa = null;
+    this.hasPressureSensor = false;
+    this.experienceMode = 'standard';
+    this.metarObs = null;
   }
 
-  setSensorPressure(hpa) {
-    this.sensorPressureHpa = Number.isFinite(Number(hpa)) ? Number(hpa) : null;
+  setExperienceMode(mode) {
+    this.experienceMode = mode === 'expert' ? 'expert' : 'standard';
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('mode-standard', this.experienceMode === 'standard');
+      document.body.classList.toggle('mode-expert', this.experienceMode === 'expert');
+    }
+  }
+
+  setMetarObservation(metar) {
+    this.metarObs = metar || null;
+  }
+
+  setSensorPressure(payload) {
+    if (payload && typeof payload === 'object') {
+      const p = Number(payload.pressureHpa);
+      this.hasPressureSensor = Boolean(payload.hasSensor) && Number.isFinite(p);
+      this.sensorPressureHpa = this.hasPressureSensor ? p : null;
+    } else {
+      const p = Number(payload);
+      this.hasPressureSensor = Number.isFinite(p);
+      this.sensorPressureHpa = this.hasPressureSensor ? p : null;
+    }
+  }
+
+  renderMetarStrip(metar, modelTempC) {
+    const strip = document.getElementById('hero-metar-strip');
+    const txt = document.getElementById('hero-metar-text');
+    const raw = document.getElementById('hero-metar-raw');
+    if (!strip || !txt) return;
+
+    if (!metar || !Number.isFinite(Number(metar.tempC))) {
+      strip.classList.add('hidden');
+      return;
+    }
+
+    strip.classList.remove('hidden');
+    const diffC = metar.tempC - safeNum(modelTempC, metar.tempC);
+    const diffStr = `${diffC >= 0 ? '+' : ''}${diffC.toFixed(1)}°C`;
+
+    if (metar.isMetar) {
+      txt.textContent = `Gerçek İstasyon Ölçümü (METAR ${metar.stationId} • ${metar.distKm} km): ${this.fmtTemp(metar.tempC)} (Model Farkı: ${diffStr})`;
+    } else {
+      txt.textContent = `Yüzey İstasyon Referansı (${metar.stationId}): ${this.fmtTemp(metar.tempC)} (Model Farkı: ${diffStr})`;
+    }
+    if (raw) {
+      raw.textContent = metar.rawOb ? metar.rawOb : '';
+      raw.style.display = metar.rawOb && this.experienceMode === 'expert' ? 'inline-block' : 'none';
+    }
   }
 
   setUnitSystem(sys) {
@@ -307,14 +356,24 @@ export class DashboardUI {
 
     const srcEl = document.getElementById('data-source-pill');
     if (srcEl) {
+      const cacheTime = bundle.cacheTimestamp
+        ? new Date(bundle.cacheTimestamp).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+        : '';
       const map = {
         'live-api': { text: 'Canlı Çoklu-Model API', cls: 'pill-live' },
-        'cached-api': { text: 'Önbellek (Canlı)', cls: 'pill-cache' },
+        'cached-api': { text: cacheTime ? `Önbellek (${cacheTime})` : 'Önbellek (Canlı)', cls: 'pill-cache' },
+        'stale-cache': { text: cacheTime ? `Son Geçerli Veri (${cacheTime})` : 'Önbellek Verisi', cls: 'pill-cache' },
+        'rate-limited-cache': { text: cacheTime ? `API Limiti — Önbellek (${cacheTime})` : 'API Limiti — Önbellek', cls: 'pill-fallback' },
         'physics-fallback': { text: 'Fizik Fallback Motoru', cls: 'pill-fallback' }
       };
       const cfg = map[bundle.sourceMode] || map['live-api'];
       srcEl.textContent = cfg.text;
       srcEl.className = `status-pill ${cfg.cls}`;
+    }
+
+    const gridResEl = document.getElementById('grid-res-badge');
+    if (gridResEl) {
+      gridResEl.textContent = bundle.gridResolutionLabel || 'ECMWF ~9 km / ICON ~7 km';
     }
 
     document.getElementById('hero-location-title').textContent = analysis.locationName;
@@ -329,9 +388,9 @@ export class DashboardUI {
 
     const agreePill = document.getElementById('hero-agreement-pill');
     if (agreePill) {
-      agreePill.textContent = analysis.ensembleMemberCount > 0
+      agreePill.textContent = this.experienceMode === 'expert' && analysis.ensembleMemberCount > 0
         ? `Ensemble (${analysis.ensembleMemberCount} Üye) • Uzlaşı %${snap.agree}`
-        : `Ensemble Uzlaşı: %${snap.agree}`;
+        : `Model Uzlaşısı: %${snap.agree}`;
     }
 
     const ensMeta = document.getElementById('ensemble-source-meta');
@@ -354,7 +413,14 @@ export class DashboardUI {
       : sim.phase;
     const hlEl = document.getElementById('hero-high-low');
     if (hlEl) hlEl.textContent = `Y:${this.fmtTemp(hi24, false)}° D:${this.fmtTemp(lo24, false)}°`;
-    document.getElementById('hero-feels').textContent = `Hissedilen ${this.fmtTemp(snap.apparent)} • Yaş Hazne (Tw) ${this.fmtTemp(sim.wetBulbC)}`;
+    const popNow = Math.round(safeNum(analysis.ensemble.precipProbPct?.[idx], 0));
+    document.getElementById('hero-feels').textContent = this.experienceMode === 'expert'
+      ? `Hissedilen ${this.fmtTemp(snap.apparent)} • Yaş Hazne (Tw) ${this.fmtTemp(sim.wetBulbC)}`
+      : `Hissedilen ${this.fmtTemp(snap.apparent)} • Yağış Olasılığı %${popNow}`;
+
+    if (this.metarObs) {
+      this.renderMetarStrip(this.metarObs, snap.temp);
+    }
 
     const elevSlider = document.getElementById('live-elev-slider');
     const elevVal = document.getElementById('live-elev-val');
@@ -373,10 +439,17 @@ export class DashboardUI {
     const pm25 = bundle.airQuality?.pm2_5?.[aqIdx] ?? 10;
 
     document.getElementById('kpi-pressure').textContent = `${snap.press.toFixed(1)} hPa`;
-    const sensorTxt = this.sensorPressureHpa !== null
-      ? ` • Cihaz: ${this.sensorPressureHpa.toFixed(1)} hPa (${this.sensorPressureHpa - snap.press >= 0 ? '+' : ''}${(this.sensorPressureHpa - snap.press).toFixed(1)})`
-      : '';
-    document.getElementById('kpi-pressure-sub').textContent = `${analysis.front.delta3h >= 0 ? '+' : ''}${analysis.front.delta3h} hPa/3s${sensorTxt}`;
+    document.getElementById('kpi-pressure-sub').textContent = `${analysis.front.delta3h >= 0 ? '+' : ''}${analysis.front.delta3h} hPa/3s`;
+    const sensorBadge = document.getElementById('baro-sensor-badge');
+    if (sensorBadge) {
+      if (this.hasPressureSensor && this.sensorPressureHpa !== null) {
+        const diffP = this.sensorPressureHpa - snap.press;
+        sensorBadge.textContent = `Cihaz Sensörü (Canlı): ${this.sensorPressureHpa.toFixed(1)} hPa (${diffP >= 0 ? '+' : ''}${diffP.toFixed(1)} hPa)`;
+        sensorBadge.classList.remove('hidden');
+      } else {
+        sensorBadge.classList.add('hidden');
+      }
+    }
     document.getElementById('kpi-wind').innerHTML = `${this.fmtSpeed(snap.wind)} (${Math.round(snap.windDir)}°)`;
     document.getElementById('kpi-wind-sub').textContent = `Hamle ${this.fmtSpeed(snap.gust)} • 850hPa ${this.fmtSpeed(analysis.ensemble.wind_speed_850hPa[idx])}`;
     document.getElementById('kpi-humidity').textContent = `Nem %${Math.round(snap.rh)} • Çiy ${this.fmtTemp(snap.dew)}`;
@@ -1011,25 +1084,35 @@ export class DashboardUI {
 
   renderSnowAndBriefing(analysis) {
     const s = analysis.summary;
+    const isExp = this.experienceMode === 'expert';
+    const snowKicker = document.getElementById('snow-card-kicker');
+    const snowSubmeta = document.getElementById('snow-card-submeta');
+    if (snowKicker) snowKicker.textContent = isExp ? '❄️ KAR FİZİĞİ, NAKAYA KRİSTALİ & GİZLİ BUZLANMA' : '❄️ KAR & YOL BUZLANMA DURUMU';
+    if (snowSubmeta) snowSubmeta.textContent = isExp ? 'Stull Tw • P10/P50/P90 • Albedo Ayazı' : 'Kar ve gizli buzlanma özeti';
+
     document.getElementById('snow-window-text').textContent = s.windowText;
     document.getElementById('snow-peak-interval').textContent = s.peakIntervalText;
-    document.getElementById('snow-range-val').textContent =
-      `P10/P50/P90: ${this.fmtDepth(analysis.probabilistic?.summary48h?.p10TotalSnowCm ?? s.minSnowCm, false)} / ${this.fmtDepth(analysis.probabilistic?.summary48h?.p50TotalSnowCm ?? s.expectedSnowCm, false)} / ${this.fmtDepth(analysis.probabilistic?.summary48h?.p90TotalSnowCm ?? s.maxSnowCm)}`;
-    document.getElementById('snow-net-depth').textContent =
-      `Maks. Örtü: ${this.fmtDepth(s.peakNetDepthCm)} • SLR: ${analysis.curSim.slr}:1 (Roebber ${analysis.curSim.roebberDensityKgM3 ?? 100} kg/m³)`;
+    document.getElementById('snow-range-val').textContent = isExp
+      ? `P10/P50/P90: ${this.fmtDepth(analysis.probabilistic?.summary48h?.p10TotalSnowCm ?? s.minSnowCm, false)} / ${this.fmtDepth(analysis.probabilistic?.summary48h?.p50TotalSnowCm ?? s.expectedSnowCm, false)} / ${this.fmtDepth(analysis.probabilistic?.summary48h?.p90TotalSnowCm ?? s.maxSnowCm)}`
+      : `Beklenen 48s Kar: ${this.fmtDepth(s.expectedSnowCm)}`;
+    document.getElementById('snow-net-depth').textContent = isExp
+      ? `Maks. Örtü: ${this.fmtDepth(s.peakNetDepthCm)} • SLR: ${analysis.curSim.slr}:1 (Roebber ${analysis.curSim.roebberDensityKgM3 ?? 100} kg/m³)`
+      : `Tahmini Maks. Örtü: ${this.fmtDepth(s.peakNetDepthCm)}`;
     document.getElementById('snow-black-ice').textContent = s.blackIcePeak
       ? `${s.blackIcePeak.label} (%${s.blackIcePeak.riskScore} • Asfalt ${this.fmtTemp(s.blackIcePeak.roadSurfaceTemp)})`
       : '48 saatte kritik gizli buzlanma yok';
-    document.getElementById('snow-albedo-frost').textContent = s.hardestFrost
-      ? s.hardestFrost.frostWarning || `${s.hardestFrost.label}: ${s.hardestFrost.coolingDeltaC}°C • Vadi Göllenme: ${analysis.valleyColdPooling?.peakDelta48hC ?? 0}°C`
-      : `Sert radyatif ayaz yok • Vadi Göllenme: ${analysis.valleyColdPooling?.peakDelta48hC ?? 0}°C`;
+    document.getElementById('snow-albedo-frost').textContent = isExp
+      ? (s.hardestFrost
+          ? s.hardestFrost.frostWarning || `${s.hardestFrost.label}: ${s.hardestFrost.coolingDeltaC}°C • Vadi Göllenme: ${analysis.valleyColdPooling?.peakDelta48hC ?? 0}°C`
+          : `Sert radyatif ayaz yok • Vadi Göllenme: ${analysis.valleyColdPooling?.peakDelta48hC ?? 0}°C`)
+      : (s.hardestFrost ? 'Açık gecede don / kırağı riski var' : 'Ciddi gece donu beklenmiyor');
 
     const crystalEl = document.getElementById('snow-crystal-type');
     const crystalViz = document.getElementById('snow-crystal-visual');
     const cm = s.dominantCrystal || analysis.curSim?.crystalMorphology;
     if (crystalEl) {
       crystalEl.textContent = cm
-        ? `${cm.type} • ${cm.densityKgM3} kg/m³`
+        ? (isExp ? `${cm.type} • ${cm.densityKgM3} kg/m³` : cm.type)
         : '--';
     }
     if (crystalViz) {
@@ -1038,7 +1121,7 @@ export class DashboardUI {
 
     const probEl = document.getElementById('snow-prob-p10-p90');
     if (probEl && cm) {
-      probEl.textContent = `Yüzey Tutunma Katsayısı: ${cm.stickingCoeff}`;
+      probEl.textContent = isExp ? `Yüzey Tutunma Katsayısı: ${cm.stickingCoeff}` : `Kar Kalitesi: ${cm.stickingCoeff >= 0.7 ? 'Kuru & Kabarık' : 'Yoğun / Islak'}`;
     }
 
     document.getElementById('transport-risk-score').textContent = `%${s.transportRiskPct}`;
@@ -1138,13 +1221,14 @@ export class DashboardUI {
     const grid = document.getElementById('sector-cards-grid');
     let cards = [];
 
+    const isExp = this.experienceMode === 'expert';
     if (this.sectorMode === 'aviation') {
       const conv = analysis.sounding.convective || {};
       cards = [
-        { title: 'Drone & Konvektif Uçuş', val: sec.aviation.droneStatus, sub: `0–6 km Shear: ${conv.bulkShear0_6kmKmh ?? 0} km/sa (${conv.bulkShear0_6kmMs ?? 0} m/s)` },
-        { title: '120m / 80m Rüzgar', val: `${this.fmtSpeed(sec.aviation.wind120m)} / ${this.fmtSpeed(sec.aviation.wind80m)}`, sub: `10–120m Kesme: ${this.fmtSpeed(sec.aviation.windShear10_120)} • 0–1.5km: ${conv.shear0_15kmKmh ?? 0} km/sa` },
-        { title: 'Bulut Tavanı (LCL) & Görüş', val: `${this.fmtElev(sec.aviation.lclMeters)}`, sub: `Görüş: ${sec.aviation.visibilityKm} km • CAPE/CIN: ${conv.cape ?? 0}/${conv.cin ?? 0}` },
-        { title: 'Gövde Buzlanma Riski', val: sec.aviation.icingRisk, sub: `0°C İzotermi: ${this.fmtElev(analysis.sounding.freezingLevelM)} • Konv.: ${conv.riskLabel?.split('(')[0].trim() ?? 'Düşük'}` }
+        { title: 'Drone & Uçuş Güvenliği', val: sec.aviation.droneStatus, sub: isExp ? `0–6 km Shear: ${conv.bulkShear0_6kmKmh ?? 0} km/sa (${conv.bulkShear0_6kmMs ?? 0} m/s)` : `Rüzgar ve görüş durumu` },
+        { title: '120m / 80m Rüzgar', val: `${this.fmtSpeed(sec.aviation.wind120m)} / ${this.fmtSpeed(sec.aviation.wind80m)}`, sub: isExp ? `10–120m Kesme: ${this.fmtSpeed(sec.aviation.windShear10_120)} • 0–1.5km: ${conv.shear0_15kmKmh ?? 0} km/sa` : 'Yüksek katman rüzgar hızı' },
+        { title: 'Bulut Tabanı & Görüş', val: `${this.fmtElev(sec.aviation.lclMeters)}`, sub: isExp ? `Görüş: ${sec.aviation.visibilityKm} km • CAPE/CIN: ${conv.cape ?? 0}/${conv.cin ?? 0}` : `Görüş Mesafesi: ${sec.aviation.visibilityKm} km` },
+        { title: 'Buzlanma Riski', val: sec.aviation.icingRisk, sub: `0°C Donma Sınırı: ${this.fmtElev(analysis.sounding.freezingLevelM)}` }
       ];
     } else if (this.sectorMode === 'astro') {
       cards = [
@@ -1155,10 +1239,17 @@ export class DashboardUI {
       ];
     } else if (this.sectorMode === 'agri') {
       cards = [
-        { title: 'Radyasyon Donu Riski', val: sec.agri.radFrostRisk, sub: `Kar-Albedo Etkisi: ${analysis.curSim.albedoFrost?.coolingDeltaC ?? 0}°C` },
+        { title: 'Radyasyon Donu Riski', val: sec.agri.radFrostRisk, sub: isExp ? `Kar-Albedo Etkisi: ${analysis.curSim.albedoFrost?.coolingDeltaC ?? 0}°C` : 'Gece yüzey soğuma durumu' },
         { title: 'Toprak Nemi (0–1 cm)', val: `%${sec.agri.soilMoisturePct}`, sub: `Hacimsel: ${sec.agri.soilMoistureM3} m³/m³` },
         { title: 'Enerji Yükü (HDD / CDD)', val: `HDD ${sec.agri.hdd} / CDD ${sec.agri.cdd}`, sub: 'Baz 18°C Isıtma / 22°C Soğutma' },
         { title: 'Buharlaşma Potansiyeli', val: `${sec.agri.evapPotential} mm/gün`, sub: `Kısa Dalga Radyasyon: ${Math.round(analysis.curSnap.shortwave_radiation)} W/m²` }
+      ];
+    } else if (!isExp) {
+      cards = [
+        { title: 'Atmosfer Kararlılığı', val: analysis.sounding.stabilityLabel.split('(')[0].trim(), sub: `Donma Sınırı: ${this.fmtElev(analysis.sounding.freezingLevelM)}` },
+        { title: 'Yağış Tipi & Yoğunluk', val: analysis.curSim.phase, sub: `Yağış Olasılığı: %${Math.round(analysis.ensemble.precipProbPct?.[analysis.nowIdx] ?? 0)}` },
+        { title: 'Rakım Sıcaklık Değişimi', val: `${analysis.ensemble.lapseOffsetC >= 0 ? '+' : ''}${analysis.ensemble.lapseOffsetC}°C`, sub: `Grid ${this.fmtElev(analysis.ensemble.gridElevation)} → Hedef ${this.fmtElev(analysis.ensemble.targetElevation)}` },
+        { title: 'Model Uzlaşısı', val: `%${analysis.avgAgreement}`, sub: `Grid: ECMWF ~9 km / ICON ~7 km` }
       ];
     } else {
       const conv = analysis.sounding.convective || {};
@@ -2381,12 +2472,18 @@ export class DashboardUI {
     const srcPill = document.getElementById('route-source-pill');
     if (srcPill) {
       const m = routeReport.routeSourceMode;
+      const cacheTime = routeReport.routeCacheTimestamp
+        ? new Date(routeReport.routeCacheTimestamp).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+        : '';
       if (m === 'live-osrm') {
         srcPill.textContent = 'OSRM Gerçek Otoyol';
         srcPill.className = 'status-pill pill-live';
       } else if (m === 'backup-osrm-de') {
         srcPill.textContent = 'OSRM Yedek (OSM.de)';
         srcPill.className = 'status-pill pill-live';
+      } else if (m === 'rate-limited-cache' || m === 'stale-cache') {
+        srcPill.textContent = cacheTime ? `Önbellek Rota (${cacheTime})` : 'Önbellek Rota';
+        srcPill.className = 'status-pill pill-fallback';
       } else {
         srcPill.textContent = 'Koridor Yedeği';
         srcPill.className = 'status-pill pill-cache';

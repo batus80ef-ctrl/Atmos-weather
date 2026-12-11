@@ -6,6 +6,7 @@
 import {
   PRESET_LOCATIONS,
   fetchMultiModelWeather,
+  fetchNearestMetar,
   searchLocations,
   clamp
 } from './services/weatherService.js';
@@ -25,7 +26,8 @@ import {
   getNativeOrWebPosition,
   registerAndroidBackButton,
   initBarometerSensor,
-  hideNativeSplash
+  hideNativeSplash,
+  updateNativeWidget
 } from './services/nativeBridge.js';
 import {
   checkForOTAUpdate,
@@ -79,26 +81,54 @@ const state = {
   dirtyTabs: { overview: true, radar: true, atmosphere: true, route: true },
   dirtyAnalog: true,
   dirtyMatrix: true,
-  dirtyRoute: true
+  dirtyRoute: true,
+  experienceMode: 'standard',
+  metarObs: null
 };
 
-function hideLaunchSplashWhenReady() {
+function hideLaunchSplashWhenReady(fromCache = false) {
   const splash = document.getElementById('atmos-launch-splash');
   if (!splash || splash.dataset.dismissed === '1') return;
   const startMs = typeof window.__atmosSplashStart === 'number' ? window.__atmosSplashStart : 0;
   const elapsed = performance.now() - startMs;
-  const remaining = Math.max(0, 2600 - elapsed);
+  // Close within 500ms if loaded from cache; otherwise close immediately capped at <= 1800ms cold boot
+  const targetMinMs = fromCache ? Math.min(200, Math.max(0, 260 - elapsed)) : 0;
+  const fadeMs = fromCache ? 220 : 320;
+  splash.style.transition = `opacity ${fadeMs}ms ease`;
 
   setTimeout(() => {
     if (splash.dataset.dismissed === '1') return;
     splash.dataset.dismissed = '1';
     splash.style.opacity = '0';
     splash.style.pointerEvents = 'none';
-    hideNativeSplash(450);
+    hideNativeSplash(fadeMs);
     setTimeout(() => {
       splash.style.display = 'none';
-    }, 460);
-  }, remaining);
+    }, fadeMs + 20);
+  }, targetMinMs);
+}
+
+function syncAndroidHomeWidget() {
+  if (!state.analysis || !state.location) return;
+  const a = state.analysis;
+  const idx = a.nowIdx;
+  const tempC = a.curSnap?.temperature_2m ?? 0;
+  const cloud = a.ensemble?.cloud_cover?.[idx] ?? 0;
+  const phase = a.curSim?.phase && a.curSim.phase !== 'Yağış Yok'
+    ? a.curSim.phase
+    : cloud >= 75 ? 'Çok Bulutlu' : cloud >= 30 ? 'Parçalı Bulutlu' : 'Açık Gökyüzü';
+  const pop = Math.round(a.ensemble?.precipProbPct?.[idx] ?? 0);
+  const nowStr = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+
+  updateNativeWidget({
+    city: state.location.name,
+    temp: `${ui.fmtTemp(tempC, false)}°`,
+    condition: phase,
+    precip: `Yağış: %${pop}`,
+    updatedTime: nowStr,
+    lat: state.location.latitude,
+    lon: state.location.longitude
+  });
 }
 
 function updateSimulationBanner() {
@@ -521,18 +551,41 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
     radarMap.setCenter(lat, lon, state.location.name);
   }
 
-  const bundle = await fetchMultiModelWeather(lat, lon, { elevationHint });
+  const bundle = await fetchMultiModelWeather(lat, lon, {
+    elevationHint,
+    onRevalidated: (freshBundle) => {
+      if (!freshBundle || state.location.latitude !== lat || state.location.longitude !== lon) return;
+      state.bundle = freshBundle;
+      state.analysis = runAIForecastAnalysis(freshBundle, state.location.name, state.customElevation);
+      renderAllSections();
+      syncAndroidHomeWidget();
+    }
+  });
   state.bundle = bundle;
   state.analysis = runAIForecastAnalysis(bundle, state.location.name, null);
   state.timelineOffset = 0;
   state.dirtyAnalog = true;
   state.dirtyMatrix = true;
+  state.metarObs = null;
+  ui.setMetarObservation(null);
   const slider = document.getElementById('timeline-slider');
   if (slider) slider.value = '0';
 
   if (elevInput) elevInput.placeholder = `Rakım (${Math.round(bundle.elevation)}m)`;
 
   renderAllSections();
+  syncAndroidHomeWidget();
+
+  // Non-blocking nearest METAR station observation + model comparison
+  fetchNearestMetar(lat, lon)
+    .then((metar) => {
+      if (!metar || state.location.latitude !== lat || state.location.longitude !== lon) return;
+      state.metarObs = metar;
+      ui.setMetarObservation(metar);
+      ui.renderMetarStrip(metar, state.analysis?.curSnap?.temperature_2m);
+    })
+    .catch(() => {});
+
   if (state.prevLocationSnap) {
     updateSynopticDeltaDisplay(state.analysis.nowIdx, true);
   }
@@ -542,6 +595,7 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
   if (state.activeTab === 'atmosphere') {
     loadAnalogForCurrentLocation();
   }
+  return bundle;
 }
 
 async function runRouteAnalysis(originObj, destObj, opts = {}) {
@@ -579,6 +633,26 @@ async function runRouteAnalysis(originObj, destObj, opts = {}) {
 }
 
 function setupUIEvents() {
+  // Standard vs Expert Experience Mode Toggle (Default: Standart)
+  document.querySelectorAll('.mode-switch-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.mode === 'expert' ? 'expert' : 'standard';
+      state.experienceMode = mode;
+      document.querySelectorAll('.mode-switch-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mode === mode);
+      });
+      ui.setExperienceMode(mode);
+      if (state.analysis && state.bundle) {
+        ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
+        ui.renderSnowAndBriefing(state.analysis);
+        ui.renderSectorTelemetry(state.analysis);
+        if (state.metarObs) {
+          ui.renderMetarStrip(state.metarObs, state.analysis.curSnap?.temperature_2m);
+        }
+      }
+    });
+  });
+
   // iOS Segmented Control Tabs
   document.querySelectorAll('.seg-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -1073,6 +1147,16 @@ async function boot() {
     onRainViewerReady: (meta, frameIdx) => {
       ui.renderRainViewerBar(meta, frameIdx, radarMap?.activeLayer || 'radar', state.timelineOffset);
     },
+    onGridStatus: (grid) => {
+      const srcEl = document.getElementById('data-source-pill');
+      if (srcEl && (grid?.sourceMode === 'rate-limited-cache' || grid?.sourceMode === 'stale-cache')) {
+        const tsStr = grid.cacheTimestamp
+          ? new Date(grid.cacheTimestamp).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+          : '';
+        srcEl.textContent = tsStr ? `Radar 429 — Önbellek (${tsStr})` : 'Radar — Önbellek Verisi';
+        srcEl.className = 'status-pill pill-fallback';
+      }
+    },
     onRoutePointsReady: (start, end) => {
       const btn = document.getElementById('map-route-mode-btn');
       radarMap.setRouteMode(false);
@@ -1111,28 +1195,31 @@ async function boot() {
     }
   });
 
+  ui.setExperienceMode(state.experienceMode);
   setupUIEvents();
   registerAndroidBackButton(closeTopOverlayFromBack);
 
-  initBarometerSensor((sensorHpa) => {
-    ui.setSensorPressure(sensorHpa);
+  initBarometerSensor((sensorPayload) => {
+    ui.setSensorPressure(sensorPayload);
     if (state.analysis && state.bundle) {
       ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
     }
   });
 
-  // Guarantee splash fades out cleanly even if initial fetch stalls
-  const splashFailsafe = setTimeout(hideLaunchSplashWhenReady, 5200);
+  // Smart single-layer splash: close <=500ms if cached, max 1800ms on cold network launch
+  const splashFailsafe = setTimeout(() => hideLaunchSplashWhenReady(false), 1800);
   try {
-    await loadLocation(
+    const initialBundle = await loadLocation(
       PRESET_LOCATIONS[0].latitude,
       PRESET_LOCATIONS[0].longitude,
       PRESET_LOCATIONS[0].name,
       PRESET_LOCATIONS[0].elevation
     );
-  } finally {
     clearTimeout(splashFailsafe);
-    hideLaunchSplashWhenReady();
+    hideLaunchSplashWhenReady(Boolean(initialBundle?.fromCache));
+  } catch {
+    clearTimeout(splashFailsafe);
+    hideLaunchSplashWhenReady(false);
   }
 
   // Non-blocking background OTA release check shortly after boot

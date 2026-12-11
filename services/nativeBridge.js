@@ -115,13 +115,42 @@ export function registerAndroidBackButton(closeTopOverlayFn) {
 }
 
 export function initBarometerSensor(onReading) {
+  const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+
+  // Prefer native Android SensorManager bridge when available
+  if (bridge && typeof bridge.hasPressureSensor === 'function') {
+    let hasHw = false;
+    try {
+      hasHw = Boolean(bridge.hasPressureSensor());
+    } catch {
+      hasHw = false;
+    }
+
+    if (hasHw && typeof bridge.getPressureHpa === 'function') {
+      const pollNative = () => {
+        try {
+          const p = Number(bridge.getPressureHpa());
+          if (Number.isFinite(p) && p > 500 && p < 1100 && typeof onReading === 'function') {
+            onReading({ pressureHpa: Number(p.toFixed(1)), hasSensor: true, source: 'android-sensor-manager' });
+          }
+        } catch {
+          // Ignore transient JNI read failure
+        }
+      };
+      setTimeout(pollNative, 350);
+      const timerId = setInterval(pollNative, 2000);
+      return { stop: () => clearInterval(timerId), source: 'android-sensor-manager' };
+    }
+  }
+
+  // Fallback to W3C Generic Sensor API on Chromium desktops/web
   if (typeof window === 'undefined' || !('Barometer' in window)) return null;
   try {
     const sensor = new window.Barometer({ frequency: 1 });
     sensor.addEventListener('reading', () => {
       const p = Number(sensor.pressure);
       if (Number.isFinite(p) && p > 500 && p < 1100 && typeof onReading === 'function') {
-        onReading(Number(p.toFixed(1)));
+        onReading({ pressureHpa: Number(p.toFixed(1)), hasSensor: true, source: 'web-barometer' });
       }
     });
     sensor.addEventListener('error', () => {
@@ -132,6 +161,27 @@ export function initBarometerSensor(onReading) {
   } catch {
     return null;
   }
+}
+
+export function updateNativeWidget({ city, temp, condition, precip, updatedTime, lat, lon }) {
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.updateWidgetData === 'function') {
+      bridge.updateWidgetData(
+        String(city || 'İstanbul'),
+        String(temp || '--°'),
+        String(condition || '--'),
+        String(precip || 'Yağış: --'),
+        String(updatedTime || '--:--'),
+        Number(lat) || 41.0082,
+        Number(lon) || 28.9784
+      );
+      return true;
+    }
+  } catch {
+    // Ignore on non-Android web environments
+  }
+  return false;
 }
 
 export async function hideNativeSplash(fadeOutDuration = 350) {

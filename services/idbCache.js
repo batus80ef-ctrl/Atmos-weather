@@ -30,7 +30,7 @@ function openDB() {
   return dbPromise;
 }
 
-export async function idbGet(key, ttlMs = 30 * 60 * 1000) {
+export async function idbGetEntry(key) {
   const db = await openDB();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -39,8 +39,8 @@ export async function idbGet(key, ttlMs = 30 * 60 * 1000) {
       const req = tx.objectStore(STORE_NAME).get(key);
       req.onsuccess = () => {
         const entry = req.result;
-        if (entry && entry.data && Date.now() - entry.ts < ttlMs) {
-          resolve(entry.data);
+        if (entry && entry.data) {
+          resolve({ ts: Number(entry.ts) || Date.now(), data: entry.data });
         } else {
           resolve(null);
         }
@@ -50,6 +50,14 @@ export async function idbGet(key, ttlMs = 30 * 60 * 1000) {
       resolve(null);
     }
   });
+}
+
+export async function idbGet(key, ttlMs = 30 * 60 * 1000) {
+  const entry = await idbGetEntry(key);
+  if (entry && Date.now() - entry.ts < ttlMs) {
+    return entry.data;
+  }
+  return null;
 }
 
 export async function idbSet(key, data) {

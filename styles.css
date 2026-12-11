@@ -1859,6 +1859,7 @@ html, body {
   .seg-tab,
   .glass-pill-btn,
   .glass-input,
+  .mode-switch-btn,
   .route-vehicle-select,
   .route-dt-input,
   .route-alt-pill,
@@ -1934,5 +1935,104 @@ html, body {
   }
   .map-canvas-wrap {
     height: 420px;
+  }
+}
+
+
+/* ==================== STANDART / UZMAN EXPERIENCE MODES & NATIVE METAR/SENSOR BADGES ==================== */
+body.mode-standard .expert-only {
+  display: none !important;
+}
+
+.mode-switch-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: rgba(10, 15, 26, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  gap: 2px;
+}
+
+.mode-switch-btn {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.mode-switch-btn.active {
+  background: rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.metar-strip.hidden,
+.baro-sensor-badge.hidden {
+  display: none;
+}
+
+.metar-strip {
+  margin-top: 4px;
+  border-radius: 18px;
+  padding: 7px 14px;
+}
+
+.metar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+  flex-shrink: 0;
+}
+
+.metar-strip-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+}
+
+.metar-raw-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  color: #93c5fd;
+  background: rgba(8, 13, 24, 0.65);
+  padding: 3px 7px;
+  border-radius: 8px;
+  word-break: break-all;
+}
+
+.grid-res-pill {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.baro-sensor-badge {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #6ee7b7;
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  border-radius: var(--radius-pill);
+  padding: 4px 10px;
+  text-align: center;
+  max-width: 100%;
+}
+
+@media (max-width: 768px) {
+  .mode-switch-btn {
+    padding: 5px 8px;
+    font-size: 11px;
   }
 }

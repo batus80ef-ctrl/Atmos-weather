@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-11T23:11:24.020Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-11T23:27:40.417Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -43,7 +43,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     });
     return dbPromise;
   }
-  async function idbGet(key, ttlMs = 30 * 60 * 1e3) {
+  async function idbGetEntry(key) {
     const db = await openDB();
     if (!db) return null;
     return new Promise((resolve2) => {
@@ -52,8 +52,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         const req = tx.objectStore(STORE_NAME).get(key);
         req.onsuccess = () => {
           const entry = req.result;
-          if (entry && entry.data && Date.now() - entry.ts < ttlMs) {
-            resolve2(entry.data);
+          if (entry && entry.data) {
+            resolve2({ ts: Number(entry.ts) || Date.now(), data: entry.data });
           } else {
             resolve2(null);
           }
@@ -63,6 +63,13 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         resolve2(null);
       }
     });
+  }
+  async function idbGet(key, ttlMs = 30 * 60 * 1e3) {
+    const entry = await idbGetEntry(key);
+    if (entry && Date.now() - entry.ts < ttlMs) {
+      return entry.data;
+    }
+    return null;
   }
   async function idbSet(key, data) {
     const db = await openDB();
@@ -111,6 +118,18 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
   function cacheKey(prefix, lat, lon, extra = "") {
     return `atmos_pro_v2_${prefix}_${Number(lat).toFixed(2)}_${Number(lon).toFixed(2)}${extra ? "_" + extra : ""}`;
   }
+  async function getCacheEntryAsync(key, ttlMs = CACHE_TTL_MS) {
+    const mem = memoryCache.get(key);
+    if (mem && mem.data) {
+      return { ts: mem.ts, data: mem.data, stale: Date.now() - mem.ts >= ttlMs };
+    }
+    const fromIdb = await idbGetEntry(key);
+    if (fromIdb && fromIdb.data) {
+      memoryCache.set(key, { ts: fromIdb.ts, data: fromIdb.data });
+      return { ts: fromIdb.ts, data: fromIdb.data, stale: Date.now() - fromIdb.ts >= ttlMs };
+    }
+    return null;
+  }
   async function getCachedAsync(key) {
     const mem = memoryCache.get(key);
     if (mem && Date.now() - mem.ts < CACHE_TTL_MS) return mem.data;
@@ -127,21 +146,29 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     idbSet(key, data).catch(() => {
     });
   }
-  async function fetchJsonWithRetry(url, timeoutMs = 8500, retries = 1) {
+  async function fetchJsonWithRetry(url, timeoutMs = 6e3, retries = 1) {
+    const effectiveTimeout = Math.min(Math.max(1500, safeNum(timeoutMs, 6e3)), 6e3);
     let lastErr = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const timer = setTimeout(() => controller.abort(), effectiveTimeout);
       try {
         const res = await fetch(url, { signal: controller.signal });
         clearTimeout(timer);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const httpErr = new Error(`HTTP ${res.status}`);
+          httpErr.status = res.status;
+          throw httpErr;
+        }
         return await res.json();
       } catch (err2) {
         clearTimeout(timer);
         lastErr = err2;
+        if (err2?.status === 429) {
+          throw err2;
+        }
         if (attempt < retries) {
-          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+          await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
         }
       }
     }
@@ -571,18 +598,14 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       hindcast,
       ensembleSpread,
       nwpRunCycle: getActiveNWPRunCycle(),
+      gridResolutionLabel: "ECMWF ~9 km / ICON ~7 km",
       sourceMode: "live-api",
       fetchedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
   }
-  async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, elevationHint = null } = {}) {
+  async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, elevationHint = null, onRevalidated = null } = {}) {
     const key = cacheKey("mm_forecast", lat, lon);
-    if (!forceRefresh) {
-      const cached = await getCachedAsync(key);
-      if (cached) {
-        return { ...cached, sourceMode: cached.sourceMode === "physics-fallback" ? "physics-fallback" : "cached-api" };
-      }
-    }
+    const cacheEntry = !forceRefresh ? await getCacheEntryAsync(key, CACHE_TTL_MS) : null;
     const latStr = String(Number(lat).toFixed(4));
     const lonStr = String(Number(lon).toFixed(4));
     const params = new URLSearchParams({
@@ -619,27 +642,146 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       forecast_days: "5",
       timezone: "auto"
     });
-    try {
+    const fetchLiveBundle = async () => {
       const [forecastRes, aqRes, prevRes, ensRes] = await Promise.allSettled([
-        fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 9500, 1),
-        fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6500, 0),
-        fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 7500, 0),
-        fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 8500, 0)
+        fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6e3, 1),
+        fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6e3, 0),
+        fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 6e3, 0),
+        fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 6e3, 0)
       ]);
       if (forecastRes.status !== "fulfilled" || !forecastRes.value?.hourly?.time?.length) {
-        throw new Error("Forecast API unavailable");
+        const err2 = forecastRes.status === "rejected" ? forecastRes.reason : new Error("Forecast API unavailable");
+        throw err2;
       }
       const aqData = aqRes.status === "fulfilled" ? aqRes.value : null;
       const prevData = prevRes.status === "fulfilled" ? prevRes.value : null;
       const ensData = ensRes.status === "fulfilled" ? ensRes.value : null;
       const bundle = normalizeMultiModelResponse(forecastRes.value, aqData, prevData, ensData, lat, lon);
       setCached(key, bundle);
-      return bundle;
-    } catch (err2) {
-      console.warn("[WeatherService] Live API fallback activated:", err2.message);
-      const fallback = generatePhysicsFallbackBundle(lat, lon, elevationHint);
-      return fallback;
+      return { ...bundle, fromCache: false, cacheTimestamp: Date.now() };
+    };
+    if (cacheEntry?.data) {
+      if (cacheEntry.stale && typeof onRevalidated === "function") {
+        fetchLiveBundle().then((fresh) => onRevalidated(fresh)).catch(() => {
+        });
+      }
+      const mode = cacheEntry.data.sourceMode === "physics-fallback" ? "physics-fallback" : cacheEntry.stale ? "stale-cache" : "cached-api";
+      return {
+        ...cacheEntry.data,
+        gridResolutionLabel: cacheEntry.data.gridResolutionLabel || "ECMWF ~9 km / ICON ~7 km",
+        sourceMode: mode,
+        cacheTimestamp: cacheEntry.ts,
+        fromCache: true
+      };
     }
+    try {
+      return await fetchLiveBundle();
+    } catch (err2) {
+      console.warn("[WeatherService] Live API fallback activated:", err2?.message);
+      const staleEntry = await getCacheEntryAsync(key, Infinity);
+      if (staleEntry?.data) {
+        return {
+          ...staleEntry.data,
+          gridResolutionLabel: staleEntry.data.gridResolutionLabel || "ECMWF ~9 km / ICON ~7 km",
+          sourceMode: err2?.status === 429 ? "rate-limited-cache" : "stale-cache",
+          cacheTimestamp: staleEntry.ts,
+          fromCache: true
+        };
+      }
+      const fallback = generatePhysicsFallbackBundle(lat, lon, elevationHint);
+      return { ...fallback, gridResolutionLabel: "ECMWF ~9 km / ICON ~7 km", fromCache: false };
+    }
+  }
+  async function fetchNearestMetar(lat, lon) {
+    const key = cacheKey("metar_v1", lat, lon);
+    const cached = await getCacheEntryAsync(key, 15 * 60 * 1e3);
+    if (cached && !cached.stale) {
+      return { ...cached.data, fromCache: true, cacheTimestamp: cached.ts };
+    }
+    const haversineKm2 = (aLat, aLon, bLat, bLon) => {
+      const r = (d) => d * Math.PI / 180;
+      const dLat = r(bLat - aLat);
+      const dLon = r(bLon - aLon);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(r(aLat)) * Math.cos(r(bLat)) * Math.sin(dLon / 2) ** 2;
+      return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+    try {
+      const minLat = clamp(lat - 0.85, -85, 85).toFixed(3);
+      const maxLat = clamp(lat + 0.85, -85, 85).toFixed(3);
+      const minLon = clamp(lon - 0.95, -179, 179).toFixed(3);
+      const maxLon = clamp(lon + 0.95, -179, 179).toFixed(3);
+      const metarUrl = `${ENDPOINTS.metar}?bbox=${minLat},${minLon},${maxLat},${maxLon}&format=json`;
+      const list = await fetchJsonWithRetry(metarUrl, 6e3, 0);
+      if (Array.isArray(list) && list.length > 0) {
+        let best = null;
+        let bestDist = Infinity;
+        for (const m of list) {
+          const mLat = Number(m.lat);
+          const mLon = Number(m.lon);
+          if (!Number.isFinite(mLat) || !Number.isFinite(mLon)) continue;
+          const dKm = haversineKm2(lat, lon, mLat, mLon);
+          if (dKm < bestDist) {
+            bestDist = dKm;
+            best = m;
+          }
+        }
+        if (best && Number.isFinite(Number(best.temp))) {
+          const out = {
+            stationId: String(best.icaoId || best.stationId || "METAR"),
+            stationName: String(best.name || best.icaoId || "Havaliman\u0131 \u0130stasyonu"),
+            distKm: Number(bestDist.toFixed(1)),
+            tempC: Number(Number(best.temp).toFixed(1)),
+            dewC: Number.isFinite(Number(best.dewp)) ? Number(Number(best.dewp).toFixed(1)) : null,
+            altimHpa: Number.isFinite(Number(best.altim)) ? Number(Number(best.altim).toFixed(1)) : null,
+            windKmh: Number.isFinite(Number(best.wspd)) ? Math.round(Number(best.wspd) * 1.852) : null,
+            windDirDeg: Number.isFinite(Number(best.wdir)) ? Math.round(Number(best.wdir)) : null,
+            rawOb: String(best.rawOb || ""),
+            obsTime: String(best.reportTime || best.obsTime || (/* @__PURE__ */ new Date()).toISOString()),
+            isMetar: true,
+            source: "aviationweather-metar",
+            cacheTimestamp: Date.now()
+          };
+          setCached(key, out);
+          return out;
+        }
+      }
+    } catch {
+    }
+    if (cached?.data) {
+      return { ...cached.data, source: "stale-metar-cache", cacheTimestamp: cached.ts };
+    }
+    try {
+      const params = new URLSearchParams({
+        latitude: Number(lat).toFixed(4),
+        longitude: Number(lon).toFixed(4),
+        current: "temperature_2m,relative_humidity_2m,dew_point_2m,pressure_msl,wind_speed_10m,wind_direction_10m",
+        forecast_days: "1",
+        timezone: "auto"
+      });
+      const curJson = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6e3, 0);
+      const cur = curJson?.current;
+      if (cur && Number.isFinite(Number(cur.temperature_2m))) {
+        const out = {
+          stationId: "OM-GRID",
+          stationName: "Open-Meteo Y\xFCzey Analizi",
+          distKm: 0,
+          tempC: Number(Number(cur.temperature_2m).toFixed(1)),
+          dewC: Number.isFinite(Number(cur.dew_point_2m)) ? Number(Number(cur.dew_point_2m).toFixed(1)) : null,
+          altimHpa: Number.isFinite(Number(cur.pressure_msl)) ? Number(Number(cur.pressure_msl).toFixed(1)) : null,
+          windKmh: Number.isFinite(Number(cur.wind_speed_10m)) ? Math.round(Number(cur.wind_speed_10m)) : null,
+          windDirDeg: Number.isFinite(Number(cur.wind_direction_10m)) ? Math.round(Number(cur.wind_direction_10m)) : null,
+          rawOb: null,
+          obsTime: String(cur.time || (/* @__PURE__ */ new Date()).toISOString()),
+          isMetar: false,
+          source: "open-meteo-surface",
+          cacheTimestamp: Date.now()
+        };
+        setCached(key, out);
+        return out;
+      }
+    } catch {
+    }
+    return null;
   }
   async function searchLocations(query) {
     const q = String(query || "").trim();
@@ -829,8 +971,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     const minLon = clamp(snapDown(safeNum(bounds?.west, 24)), -178, 176);
     const maxLon = clamp(snapUp(safeNum(bounds?.east, 44)), minLon + 2, 179);
     const gKey = `grid_v3_${minLat.toFixed(1)}_${maxLat.toFixed(1)}_${minLon.toFixed(1)}_${maxLon.toFixed(1)}_${rows}x${cols}`;
-    const mem = memoryCache.get(gKey);
-    if (mem && Date.now() - mem.ts < 15 * 60 * 1e3) return mem.data;
+    const gridCache = await getCacheEntryAsync(gKey, 15 * 60 * 1e3);
+    if (gridCache && !gridCache.stale) {
+      return { ...gridCache.data, cacheTimestamp: gridCache.ts };
+    }
     const lats = [];
     const lons = [];
     for (let r = 0; r < rows; r++) {
@@ -865,7 +1009,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       timezone: "GMT"
     });
     try {
-      const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 9e3, 0);
+      const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6e3, 0);
       const list = Array.isArray(raw) ? raw : [raw];
       if (list.length !== lats.length || !list[0]?.hourly?.time?.length) {
         throw new Error("Unexpected synoptic grid shape");
@@ -893,11 +1037,19 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         times,
         nowIdx,
         cells,
-        sourceMode: "live-grid"
+        sourceMode: "live-grid",
+        cacheTimestamp: Date.now()
       };
-      memoryCache.set(gKey, { ts: Date.now(), data: out });
+      setCached(gKey, out);
       return out;
-    } catch {
+    } catch (err2) {
+      if (gridCache?.data) {
+        return {
+          ...gridCache.data,
+          sourceMode: err2?.status === 429 ? "rate-limited-cache" : "stale-cache",
+          cacheTimestamp: gridCache.ts
+        };
+      }
       const fb = buildFallbackSynopticGrid(minLat, maxLat, minLon, maxLon, rows, cols, centerRef);
       return fb;
     }
@@ -963,17 +1115,21 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
   }
   async function fetchOSRMRoute(lat1, lon1, lat2, lon2) {
     const key = `osrm_v2_${Number(lat1).toFixed(3)}_${Number(lon1).toFixed(3)}_${Number(lat2).toFixed(3)}_${Number(lon2).toFixed(3)}`;
-    const cached = await getCachedAsync(key);
-    if (cached) return cached;
+    const cachedEntry = await getCacheEntryAsync(key, CACHE_TTL_MS);
+    if (cachedEntry && !cachedEntry.stale) {
+      return cachedEntry.data;
+    }
     const coordsPath = `${Number(lon1).toFixed(5)},${Number(lat1).toFixed(5)};${Number(lon2).toFixed(5)},${Number(lat2).toFixed(5)}?overview=full&geometries=geojson&alternatives=true`;
     const candidates = [
       { url: `${ENDPOINTS.osrm}/${coordsPath}`, mode: "live-osrm" },
       { url: `${ENDPOINTS.osrmBackup}/${coordsPath}`, mode: "backup-osrm-de" }
     ];
+    let hitRateLimit = false;
     for (const cand of candidates) {
       try {
-        const json = await fetchJsonWithRetry(cand.url, 8e3, 0);
+        const json = await fetchJsonWithRetry(cand.url, 6e3, 0);
         if (json?.code === "Ok" && Array.isArray(json.routes) && json.routes.length > 0) {
+          const nowTs = Date.now();
           const routes = json.routes.map((rt, idx) => {
             const rawCoords = Array.isArray(rt?.geometry?.coordinates) ? rt.geometry.coordinates : [];
             const pts2 = rawCoords.map(([lon, lat]) => ({ lat: Number(lat), lon: Number(lon) }));
@@ -984,14 +1140,23 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
               durationSec: Math.max(300, Math.round(safeNum(rt.duration, 3600))),
               summaryName: legSummary,
               geometryPoints: pts2,
-              sourceMode: cand.mode
+              sourceMode: cand.mode,
+              cacheTimestamp: nowTs
             };
           });
           setCached(key, routes);
           return routes;
         }
-      } catch {
+      } catch (err2) {
+        if (err2?.status === 429) hitRateLimit = true;
       }
+    }
+    if (cachedEntry?.data?.length) {
+      return cachedEntry.data.map((rt) => ({
+        ...rt,
+        sourceMode: hitRateLimit ? "rate-limited-cache" : "stale-cache",
+        cacheTimestamp: cachedEntry.ts
+      }));
     }
     const toRad = (d) => d * Math.PI / 180;
     const dLat = toRad(lat2 - lat1);
@@ -1057,7 +1222,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       timezone: "auto"
     });
     try {
-      const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 9500, 1);
+      const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6e3, 1);
       const list = Array.isArray(raw) ? raw : [raw];
       if (list.length !== waypoints.length) throw new Error("Corridor batch mismatch");
       return list.map((item, idx) => ({
@@ -1143,7 +1308,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         geocoding: "https://geocoding-api.open-meteo.com/v1/search",
         rainviewer: "https://api.rainviewer.com/public/weather-maps.json",
         osrm: "https://router.project-osrm.org/route/v1/driving",
-        osrmBackup: "https://routing.openstreetmap.de/routed-car/route/v1/driving"
+        osrmBackup: "https://routing.openstreetmap.de/routed-car/route/v1/driving",
+        metar: "https://aviationweather.gov/api/data/metar"
       };
       PRESET_LOCATIONS = [
         { name: "\u0130stanbul", admin1: "Marmara", country: "T\xFCrkiye", latitude: 41.0082, longitude: 28.9784, elevation: 39 },
@@ -3466,6 +3632,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       weatherDelayMin,
       durationSec: Math.round(finalDurationSec),
       routeSourceMode: activeRoute.sourceMode,
+      routeCacheTimestamp: activeRoute.cacheTimestamp || null,
       activeRouteIndex: activeRoute.index,
       activeRouteSummary: activeRoute.summaryName,
       alternatives: (routesList || []).map((r) => ({
@@ -4170,7 +4337,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         15: []
       };
       WindyRadarMap = class {
-        constructor(canvas, { onSelectLocation, onInspectPoint, onRoutePointsReady, onHoverTelemetry, onRainViewerReady } = {}) {
+        constructor(canvas, { onSelectLocation, onInspectPoint, onRoutePointsReady, onHoverTelemetry, onRainViewerReady, onGridStatus } = {}) {
           this.canvas = canvas;
           this.ctx = canvas.getContext("2d");
           this.wrapEl = canvas.parentElement;
@@ -4180,6 +4347,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this.onRoutePointsReady = onRoutePointsReady;
           this.onHoverTelemetry = onHoverTelemetry;
           this.onRainViewerReady = onRainViewerReady;
+          this.onGridStatus = onGridStatus;
           this.centerLat = 39.8;
           this.centerLon = 32.6;
           this.zoom = 6;
@@ -4517,6 +4685,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this.gridData = grid;
           this.scalarDirty = true;
           this._clearTrails();
+          if (this.onGridStatus) this.onGridStatus(grid);
         }
         async _handleMapClick(lat, lon) {
           if (this.routeMode) {
@@ -18231,13 +18400,36 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     }
   }
   function initBarometerSensor(onReading) {
+    const bridge = typeof window !== "undefined" ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.hasPressureSensor === "function") {
+      let hasHw = false;
+      try {
+        hasHw = Boolean(bridge.hasPressureSensor());
+      } catch {
+        hasHw = false;
+      }
+      if (hasHw && typeof bridge.getPressureHpa === "function") {
+        const pollNative = () => {
+          try {
+            const p = Number(bridge.getPressureHpa());
+            if (Number.isFinite(p) && p > 500 && p < 1100 && typeof onReading === "function") {
+              onReading({ pressureHpa: Number(p.toFixed(1)), hasSensor: true, source: "android-sensor-manager" });
+            }
+          } catch {
+          }
+        };
+        setTimeout(pollNative, 350);
+        const timerId = setInterval(pollNative, 2e3);
+        return { stop: () => clearInterval(timerId), source: "android-sensor-manager" };
+      }
+    }
     if (typeof window === "undefined" || !("Barometer" in window)) return null;
     try {
       const sensor = new window.Barometer({ frequency: 1 });
       sensor.addEventListener("reading", () => {
         const p = Number(sensor.pressure);
         if (Number.isFinite(p) && p > 500 && p < 1100 && typeof onReading === "function") {
-          onReading(Number(p.toFixed(1)));
+          onReading({ pressureHpa: Number(p.toFixed(1)), hasSensor: true, source: "web-barometer" });
         }
       });
       sensor.addEventListener("error", () => {
@@ -18247,6 +18439,25 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     } catch {
       return null;
     }
+  }
+  function updateNativeWidget({ city, temp, condition, precip, updatedTime, lat, lon }) {
+    try {
+      const bridge = typeof window !== "undefined" ? window.AndroidNativeBridge : null;
+      if (bridge && typeof bridge.updateWidgetData === "function") {
+        bridge.updateWidgetData(
+          String(city || "\u0130stanbul"),
+          String(temp || "--\xB0"),
+          String(condition || "--"),
+          String(precip || "Ya\u011F\u0131\u015F: --"),
+          String(updatedTime || "--:--"),
+          Number(lat) || 41.0082,
+          Number(lon) || 28.9784
+        );
+        return true;
+      }
+    } catch {
+    }
+    return false;
   }
   async function hideNativeSplash(fadeOutDuration = 350) {
     if (!isNativeAndroid()) return;
@@ -18428,9 +18639,52 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this._routeActiveReport = null;
           this._routeHoverIdx = null;
           this.sensorPressureHpa = null;
+          this.hasPressureSensor = false;
+          this.experienceMode = "standard";
+          this.metarObs = null;
         }
-        setSensorPressure(hpa) {
-          this.sensorPressureHpa = Number.isFinite(Number(hpa)) ? Number(hpa) : null;
+        setExperienceMode(mode) {
+          this.experienceMode = mode === "expert" ? "expert" : "standard";
+          if (typeof document !== "undefined" && document.body) {
+            document.body.classList.toggle("mode-standard", this.experienceMode === "standard");
+            document.body.classList.toggle("mode-expert", this.experienceMode === "expert");
+          }
+        }
+        setMetarObservation(metar) {
+          this.metarObs = metar || null;
+        }
+        setSensorPressure(payload) {
+          if (payload && typeof payload === "object") {
+            const p = Number(payload.pressureHpa);
+            this.hasPressureSensor = Boolean(payload.hasSensor) && Number.isFinite(p);
+            this.sensorPressureHpa = this.hasPressureSensor ? p : null;
+          } else {
+            const p = Number(payload);
+            this.hasPressureSensor = Number.isFinite(p);
+            this.sensorPressureHpa = this.hasPressureSensor ? p : null;
+          }
+        }
+        renderMetarStrip(metar, modelTempC) {
+          const strip = document.getElementById("hero-metar-strip");
+          const txt = document.getElementById("hero-metar-text");
+          const raw = document.getElementById("hero-metar-raw");
+          if (!strip || !txt) return;
+          if (!metar || !Number.isFinite(Number(metar.tempC))) {
+            strip.classList.add("hidden");
+            return;
+          }
+          strip.classList.remove("hidden");
+          const diffC = metar.tempC - safeNum(modelTempC, metar.tempC);
+          const diffStr = `${diffC >= 0 ? "+" : ""}${diffC.toFixed(1)}\xB0C`;
+          if (metar.isMetar) {
+            txt.textContent = `Ger\xE7ek \u0130stasyon \xD6l\xE7\xFCm\xFC (METAR ${metar.stationId} \u2022 ${metar.distKm} km): ${this.fmtTemp(metar.tempC)} (Model Fark\u0131: ${diffStr})`;
+          } else {
+            txt.textContent = `Y\xFCzey \u0130stasyon Referans\u0131 (${metar.stationId}): ${this.fmtTemp(metar.tempC)} (Model Fark\u0131: ${diffStr})`;
+          }
+          if (raw) {
+            raw.textContent = metar.rawOb ? metar.rawOb : "";
+            raw.style.display = metar.rawOb && this.experienceMode === "expert" ? "inline-block" : "none";
+          }
         }
         setUnitSystem(sys) {
           this.unitSystem = sys === "imperial" ? "imperial" : "metric";
@@ -18534,14 +18788,21 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const lo24 = temps24.length ? Math.min(...temps24) : snap.temp;
           const srcEl = document.getElementById("data-source-pill");
           if (srcEl) {
+            const cacheTime = bundle.cacheTimestamp ? new Date(bundle.cacheTimestamp).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "";
             const map = {
               "live-api": { text: "Canl\u0131 \xC7oklu-Model API", cls: "pill-live" },
-              "cached-api": { text: "\xD6nbellek (Canl\u0131)", cls: "pill-cache" },
+              "cached-api": { text: cacheTime ? `\xD6nbellek (${cacheTime})` : "\xD6nbellek (Canl\u0131)", cls: "pill-cache" },
+              "stale-cache": { text: cacheTime ? `Son Ge\xE7erli Veri (${cacheTime})` : "\xD6nbellek Verisi", cls: "pill-cache" },
+              "rate-limited-cache": { text: cacheTime ? `API Limiti \u2014 \xD6nbellek (${cacheTime})` : "API Limiti \u2014 \xD6nbellek", cls: "pill-fallback" },
               "physics-fallback": { text: "Fizik Fallback Motoru", cls: "pill-fallback" }
             };
             const cfg = map[bundle.sourceMode] || map["live-api"];
             srcEl.textContent = cfg.text;
             srcEl.className = `status-pill ${cfg.cls}`;
+          }
+          const gridResEl = document.getElementById("grid-res-badge");
+          if (gridResEl) {
+            gridResEl.textContent = bundle.gridResolutionLabel || "ECMWF ~9 km / ICON ~7 km";
           }
           document.getElementById("hero-location-title").textContent = analysis.locationName;
           document.getElementById("hero-coords").textContent = `${bundle.latitude.toFixed(3)}\xB0K, ${bundle.longitude.toFixed(3)}\xB0D \u2022 Rak\u0131m: ${this.fmtElev(analysis.ensemble.targetElevation)}`;
@@ -18551,7 +18812,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           if (mosPill) mosPill.textContent = `NWP \u0130\xE7 Tutarl\u0131l\u0131k Sapmas\u0131: ${analysis.verification.ensemble.rmseTempC}\xB0C`;
           const agreePill = document.getElementById("hero-agreement-pill");
           if (agreePill) {
-            agreePill.textContent = analysis.ensembleMemberCount > 0 ? `Ensemble (${analysis.ensembleMemberCount} \xDCye) \u2022 Uzla\u015F\u0131 %${snap.agree}` : `Ensemble Uzla\u015F\u0131: %${snap.agree}`;
+            agreePill.textContent = this.experienceMode === "expert" && analysis.ensembleMemberCount > 0 ? `Ensemble (${analysis.ensembleMemberCount} \xDCye) \u2022 Uzla\u015F\u0131 %${snap.agree}` : `Model Uzla\u015F\u0131s\u0131: %${snap.agree}`;
           }
           const ensMeta = document.getElementById("ensemble-source-meta");
           if (ensMeta) {
@@ -18568,7 +18829,11 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           document.getElementById("hero-phase-badge").textContent = sim.phase === PRECIP_PHASES.NONE ? snap.cloud >= 75 ? "\xC7ok Bulutlu" : snap.cloud >= 30 ? "Par\xE7al\u0131 Bulutlu" : "A\xE7\u0131k G\xF6ky\xFCz\xFC" : sim.phase;
           const hlEl = document.getElementById("hero-high-low");
           if (hlEl) hlEl.textContent = `Y:${this.fmtTemp(hi24, false)}\xB0 D:${this.fmtTemp(lo24, false)}\xB0`;
-          document.getElementById("hero-feels").textContent = `Hissedilen ${this.fmtTemp(snap.apparent)} \u2022 Ya\u015F Hazne (Tw) ${this.fmtTemp(sim.wetBulbC)}`;
+          const popNow = Math.round(safeNum(analysis.ensemble.precipProbPct?.[idx], 0));
+          document.getElementById("hero-feels").textContent = this.experienceMode === "expert" ? `Hissedilen ${this.fmtTemp(snap.apparent)} \u2022 Ya\u015F Hazne (Tw) ${this.fmtTemp(sim.wetBulbC)}` : `Hissedilen ${this.fmtTemp(snap.apparent)} \u2022 Ya\u011F\u0131\u015F Olas\u0131l\u0131\u011F\u0131 %${popNow}`;
+          if (this.metarObs) {
+            this.renderMetarStrip(this.metarObs, snap.temp);
+          }
           const elevSlider = document.getElementById("live-elev-slider");
           const elevVal = document.getElementById("live-elev-val");
           const elevDelta = document.getElementById("live-elev-delta");
@@ -18584,8 +18849,17 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const eaqi = bundle.airQuality?.european_aqi?.[aqIdx] ?? 24;
           const pm25 = bundle.airQuality?.pm2_5?.[aqIdx] ?? 10;
           document.getElementById("kpi-pressure").textContent = `${snap.press.toFixed(1)} hPa`;
-          const sensorTxt = this.sensorPressureHpa !== null ? ` \u2022 Cihaz: ${this.sensorPressureHpa.toFixed(1)} hPa (${this.sensorPressureHpa - snap.press >= 0 ? "+" : ""}${(this.sensorPressureHpa - snap.press).toFixed(1)})` : "";
-          document.getElementById("kpi-pressure-sub").textContent = `${analysis.front.delta3h >= 0 ? "+" : ""}${analysis.front.delta3h} hPa/3s${sensorTxt}`;
+          document.getElementById("kpi-pressure-sub").textContent = `${analysis.front.delta3h >= 0 ? "+" : ""}${analysis.front.delta3h} hPa/3s`;
+          const sensorBadge = document.getElementById("baro-sensor-badge");
+          if (sensorBadge) {
+            if (this.hasPressureSensor && this.sensorPressureHpa !== null) {
+              const diffP = this.sensorPressureHpa - snap.press;
+              sensorBadge.textContent = `Cihaz Sens\xF6r\xFC (Canl\u0131): ${this.sensorPressureHpa.toFixed(1)} hPa (${diffP >= 0 ? "+" : ""}${diffP.toFixed(1)} hPa)`;
+              sensorBadge.classList.remove("hidden");
+            } else {
+              sensorBadge.classList.add("hidden");
+            }
+          }
           document.getElementById("kpi-wind").innerHTML = `${this.fmtSpeed(snap.wind)} (${Math.round(snap.windDir)}\xB0)`;
           document.getElementById("kpi-wind-sub").textContent = `Hamle ${this.fmtSpeed(snap.gust)} \u2022 850hPa ${this.fmtSpeed(analysis.ensemble.wind_speed_850hPa[idx])}`;
           document.getElementById("kpi-humidity").textContent = `Nem %${Math.round(snap.rh)} \u2022 \xC7iy ${this.fmtTemp(snap.dew)}`;
@@ -19134,24 +19408,29 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         }
         renderSnowAndBriefing(analysis) {
           const s2 = analysis.summary;
+          const isExp = this.experienceMode === "expert";
+          const snowKicker = document.getElementById("snow-card-kicker");
+          const snowSubmeta = document.getElementById("snow-card-submeta");
+          if (snowKicker) snowKicker.textContent = isExp ? "\u2744\uFE0F KAR F\u0130Z\u0130\u011E\u0130, NAKAYA KR\u0130STAL\u0130 & G\u0130ZL\u0130 BUZLANMA" : "\u2744\uFE0F KAR & YOL BUZLANMA DURUMU";
+          if (snowSubmeta) snowSubmeta.textContent = isExp ? "Stull Tw \u2022 P10/P50/P90 \u2022 Albedo Ayaz\u0131" : "Kar ve gizli buzlanma \xF6zeti";
           document.getElementById("snow-window-text").textContent = s2.windowText;
           document.getElementById("snow-peak-interval").textContent = s2.peakIntervalText;
-          document.getElementById("snow-range-val").textContent = `P10/P50/P90: ${this.fmtDepth(analysis.probabilistic?.summary48h?.p10TotalSnowCm ?? s2.minSnowCm, false)} / ${this.fmtDepth(analysis.probabilistic?.summary48h?.p50TotalSnowCm ?? s2.expectedSnowCm, false)} / ${this.fmtDepth(analysis.probabilistic?.summary48h?.p90TotalSnowCm ?? s2.maxSnowCm)}`;
-          document.getElementById("snow-net-depth").textContent = `Maks. \xD6rt\xFC: ${this.fmtDepth(s2.peakNetDepthCm)} \u2022 SLR: ${analysis.curSim.slr}:1 (Roebber ${analysis.curSim.roebberDensityKgM3 ?? 100} kg/m\xB3)`;
+          document.getElementById("snow-range-val").textContent = isExp ? `P10/P50/P90: ${this.fmtDepth(analysis.probabilistic?.summary48h?.p10TotalSnowCm ?? s2.minSnowCm, false)} / ${this.fmtDepth(analysis.probabilistic?.summary48h?.p50TotalSnowCm ?? s2.expectedSnowCm, false)} / ${this.fmtDepth(analysis.probabilistic?.summary48h?.p90TotalSnowCm ?? s2.maxSnowCm)}` : `Beklenen 48s Kar: ${this.fmtDepth(s2.expectedSnowCm)}`;
+          document.getElementById("snow-net-depth").textContent = isExp ? `Maks. \xD6rt\xFC: ${this.fmtDepth(s2.peakNetDepthCm)} \u2022 SLR: ${analysis.curSim.slr}:1 (Roebber ${analysis.curSim.roebberDensityKgM3 ?? 100} kg/m\xB3)` : `Tahmini Maks. \xD6rt\xFC: ${this.fmtDepth(s2.peakNetDepthCm)}`;
           document.getElementById("snow-black-ice").textContent = s2.blackIcePeak ? `${s2.blackIcePeak.label} (%${s2.blackIcePeak.riskScore} \u2022 Asfalt ${this.fmtTemp(s2.blackIcePeak.roadSurfaceTemp)})` : "48 saatte kritik gizli buzlanma yok";
-          document.getElementById("snow-albedo-frost").textContent = s2.hardestFrost ? s2.hardestFrost.frostWarning || `${s2.hardestFrost.label}: ${s2.hardestFrost.coolingDeltaC}\xB0C \u2022 Vadi G\xF6llenme: ${analysis.valleyColdPooling?.peakDelta48hC ?? 0}\xB0C` : `Sert radyatif ayaz yok \u2022 Vadi G\xF6llenme: ${analysis.valleyColdPooling?.peakDelta48hC ?? 0}\xB0C`;
+          document.getElementById("snow-albedo-frost").textContent = isExp ? s2.hardestFrost ? s2.hardestFrost.frostWarning || `${s2.hardestFrost.label}: ${s2.hardestFrost.coolingDeltaC}\xB0C \u2022 Vadi G\xF6llenme: ${analysis.valleyColdPooling?.peakDelta48hC ?? 0}\xB0C` : `Sert radyatif ayaz yok \u2022 Vadi G\xF6llenme: ${analysis.valleyColdPooling?.peakDelta48hC ?? 0}\xB0C` : s2.hardestFrost ? "A\xE7\u0131k gecede don / k\u0131ra\u011F\u0131 riski var" : "Ciddi gece donu beklenmiyor";
           const crystalEl = document.getElementById("snow-crystal-type");
           const crystalViz = document.getElementById("snow-crystal-visual");
           const cm = s2.dominantCrystal || analysis.curSim?.crystalMorphology;
           if (crystalEl) {
-            crystalEl.textContent = cm ? `${cm.type} \u2022 ${cm.densityKgM3} kg/m\xB3` : "--";
+            crystalEl.textContent = cm ? isExp ? `${cm.type} \u2022 ${cm.densityKgM3} kg/m\xB3` : cm.type : "--";
           }
           if (crystalViz) {
             crystalViz.innerHTML = getCrystalSVG(cm?.type || "Dendrit", 34);
           }
           const probEl = document.getElementById("snow-prob-p10-p90");
           if (probEl && cm) {
-            probEl.textContent = `Y\xFCzey Tutunma Katsay\u0131s\u0131: ${cm.stickingCoeff}`;
+            probEl.textContent = isExp ? `Y\xFCzey Tutunma Katsay\u0131s\u0131: ${cm.stickingCoeff}` : `Kar Kalitesi: ${cm.stickingCoeff >= 0.7 ? "Kuru & Kabar\u0131k" : "Yo\u011Fun / Islak"}`;
           }
           document.getElementById("transport-risk-score").textContent = `%${s2.transportRiskPct}`;
           document.getElementById("transport-risk-label").textContent = s2.transportLabel;
@@ -19231,13 +19510,14 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const sec = analysis.sector;
           const grid = document.getElementById("sector-cards-grid");
           let cards = [];
+          const isExp = this.experienceMode === "expert";
           if (this.sectorMode === "aviation") {
             const conv = analysis.sounding.convective || {};
             cards = [
-              { title: "Drone & Konvektif U\xE7u\u015F", val: sec.aviation.droneStatus, sub: `0\u20136 km Shear: ${conv.bulkShear0_6kmKmh ?? 0} km/sa (${conv.bulkShear0_6kmMs ?? 0} m/s)` },
-              { title: "120m / 80m R\xFCzgar", val: `${this.fmtSpeed(sec.aviation.wind120m)} / ${this.fmtSpeed(sec.aviation.wind80m)}`, sub: `10\u2013120m Kesme: ${this.fmtSpeed(sec.aviation.windShear10_120)} \u2022 0\u20131.5km: ${conv.shear0_15kmKmh ?? 0} km/sa` },
-              { title: "Bulut Tavan\u0131 (LCL) & G\xF6r\xFC\u015F", val: `${this.fmtElev(sec.aviation.lclMeters)}`, sub: `G\xF6r\xFC\u015F: ${sec.aviation.visibilityKm} km \u2022 CAPE/CIN: ${conv.cape ?? 0}/${conv.cin ?? 0}` },
-              { title: "G\xF6vde Buzlanma Riski", val: sec.aviation.icingRisk, sub: `0\xB0C \u0130zotermi: ${this.fmtElev(analysis.sounding.freezingLevelM)} \u2022 Konv.: ${conv.riskLabel?.split("(")[0].trim() ?? "D\xFC\u015F\xFCk"}` }
+              { title: "Drone & U\xE7u\u015F G\xFCvenli\u011Fi", val: sec.aviation.droneStatus, sub: isExp ? `0\u20136 km Shear: ${conv.bulkShear0_6kmKmh ?? 0} km/sa (${conv.bulkShear0_6kmMs ?? 0} m/s)` : `R\xFCzgar ve g\xF6r\xFC\u015F durumu` },
+              { title: "120m / 80m R\xFCzgar", val: `${this.fmtSpeed(sec.aviation.wind120m)} / ${this.fmtSpeed(sec.aviation.wind80m)}`, sub: isExp ? `10\u2013120m Kesme: ${this.fmtSpeed(sec.aviation.windShear10_120)} \u2022 0\u20131.5km: ${conv.shear0_15kmKmh ?? 0} km/sa` : "Y\xFCksek katman r\xFCzgar h\u0131z\u0131" },
+              { title: "Bulut Taban\u0131 & G\xF6r\xFC\u015F", val: `${this.fmtElev(sec.aviation.lclMeters)}`, sub: isExp ? `G\xF6r\xFC\u015F: ${sec.aviation.visibilityKm} km \u2022 CAPE/CIN: ${conv.cape ?? 0}/${conv.cin ?? 0}` : `G\xF6r\xFC\u015F Mesafesi: ${sec.aviation.visibilityKm} km` },
+              { title: "Buzlanma Riski", val: sec.aviation.icingRisk, sub: `0\xB0C Donma S\u0131n\u0131r\u0131: ${this.fmtElev(analysis.sounding.freezingLevelM)}` }
             ];
           } else if (this.sectorMode === "astro") {
             cards = [
@@ -19248,10 +19528,17 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             ];
           } else if (this.sectorMode === "agri") {
             cards = [
-              { title: "Radyasyon Donu Riski", val: sec.agri.radFrostRisk, sub: `Kar-Albedo Etkisi: ${analysis.curSim.albedoFrost?.coolingDeltaC ?? 0}\xB0C` },
+              { title: "Radyasyon Donu Riski", val: sec.agri.radFrostRisk, sub: isExp ? `Kar-Albedo Etkisi: ${analysis.curSim.albedoFrost?.coolingDeltaC ?? 0}\xB0C` : "Gece y\xFCzey so\u011Fuma durumu" },
               { title: "Toprak Nemi (0\u20131 cm)", val: `%${sec.agri.soilMoisturePct}`, sub: `Hacimsel: ${sec.agri.soilMoistureM3} m\xB3/m\xB3` },
               { title: "Enerji Y\xFCk\xFC (HDD / CDD)", val: `HDD ${sec.agri.hdd} / CDD ${sec.agri.cdd}`, sub: "Baz 18\xB0C Is\u0131tma / 22\xB0C So\u011Futma" },
               { title: "Buharla\u015Fma Potansiyeli", val: `${sec.agri.evapPotential} mm/g\xFCn`, sub: `K\u0131sa Dalga Radyasyon: ${Math.round(analysis.curSnap.shortwave_radiation)} W/m\xB2` }
+            ];
+          } else if (!isExp) {
+            cards = [
+              { title: "Atmosfer Kararl\u0131l\u0131\u011F\u0131", val: analysis.sounding.stabilityLabel.split("(")[0].trim(), sub: `Donma S\u0131n\u0131r\u0131: ${this.fmtElev(analysis.sounding.freezingLevelM)}` },
+              { title: "Ya\u011F\u0131\u015F Tipi & Yo\u011Funluk", val: analysis.curSim.phase, sub: `Ya\u011F\u0131\u015F Olas\u0131l\u0131\u011F\u0131: %${Math.round(analysis.ensemble.precipProbPct?.[analysis.nowIdx] ?? 0)}` },
+              { title: "Rak\u0131m S\u0131cakl\u0131k De\u011Fi\u015Fimi", val: `${analysis.ensemble.lapseOffsetC >= 0 ? "+" : ""}${analysis.ensemble.lapseOffsetC}\xB0C`, sub: `Grid ${this.fmtElev(analysis.ensemble.gridElevation)} \u2192 Hedef ${this.fmtElev(analysis.ensemble.targetElevation)}` },
+              { title: "Model Uzla\u015F\u0131s\u0131", val: `%${analysis.avgAgreement}`, sub: `Grid: ECMWF ~9 km / ICON ~7 km` }
             ];
           } else {
             const conv = analysis.sounding.convective || {};
@@ -20313,12 +20600,16 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const srcPill = document.getElementById("route-source-pill");
           if (srcPill) {
             const m = routeReport.routeSourceMode;
+            const cacheTime = routeReport.routeCacheTimestamp ? new Date(routeReport.routeCacheTimestamp).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "";
             if (m === "live-osrm") {
               srcPill.textContent = "OSRM Ger\xE7ek Otoyol";
               srcPill.className = "status-pill pill-live";
             } else if (m === "backup-osrm-de") {
               srcPill.textContent = "OSRM Yedek (OSM.de)";
               srcPill.className = "status-pill pill-live";
+            } else if (m === "rate-limited-cache" || m === "stale-cache") {
+              srcPill.textContent = cacheTime ? `\xD6nbellek Rota (${cacheTime})` : "\xD6nbellek Rota";
+              srcPill.className = "status-pill pill-fallback";
             } else {
               srcPill.textContent = "Koridor Yede\u011Fi";
               srcPill.className = "status-pill pill-cache";
@@ -21501,24 +21792,47 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         dirtyTabs: { overview: true, radar: true, atmosphere: true, route: true },
         dirtyAnalog: true,
         dirtyMatrix: true,
-        dirtyRoute: true
+        dirtyRoute: true,
+        experienceMode: "standard",
+        metarObs: null
       };
-      function hideLaunchSplashWhenReady() {
+      function hideLaunchSplashWhenReady(fromCache = false) {
         const splash = document.getElementById("atmos-launch-splash");
         if (!splash || splash.dataset.dismissed === "1") return;
         const startMs = typeof window.__atmosSplashStart === "number" ? window.__atmosSplashStart : 0;
         const elapsed = performance.now() - startMs;
-        const remaining = Math.max(0, 2600 - elapsed);
+        const targetMinMs = fromCache ? Math.min(200, Math.max(0, 260 - elapsed)) : 0;
+        const fadeMs = fromCache ? 220 : 320;
+        splash.style.transition = `opacity ${fadeMs}ms ease`;
         setTimeout(() => {
           if (splash.dataset.dismissed === "1") return;
           splash.dataset.dismissed = "1";
           splash.style.opacity = "0";
           splash.style.pointerEvents = "none";
-          hideNativeSplash(450);
+          hideNativeSplash(fadeMs);
           setTimeout(() => {
             splash.style.display = "none";
-          }, 460);
-        }, remaining);
+          }, fadeMs + 20);
+        }, targetMinMs);
+      }
+      function syncAndroidHomeWidget() {
+        if (!state.analysis || !state.location) return;
+        const a = state.analysis;
+        const idx = a.nowIdx;
+        const tempC = a.curSnap?.temperature_2m ?? 0;
+        const cloud = a.ensemble?.cloud_cover?.[idx] ?? 0;
+        const phase = a.curSim?.phase && a.curSim.phase !== "Ya\u011F\u0131\u015F Yok" ? a.curSim.phase : cloud >= 75 ? "\xC7ok Bulutlu" : cloud >= 30 ? "Par\xE7al\u0131 Bulutlu" : "A\xE7\u0131k G\xF6ky\xFCz\xFC";
+        const pop = Math.round(a.ensemble?.precipProbPct?.[idx] ?? 0);
+        const nowStr = (/* @__PURE__ */ new Date()).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+        updateNativeWidget({
+          city: state.location.name,
+          temp: `${ui.fmtTemp(tempC, false)}\xB0`,
+          condition: phase,
+          precip: `Ya\u011F\u0131\u015F: %${pop}`,
+          updatedTime: nowStr,
+          lat: state.location.latitude,
+          lon: state.location.longitude
+        });
       }
       function updateSimulationBanner() {
         const banner = document.getElementById("sim-active-banner");
@@ -21897,16 +22211,35 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         if (radarMap) {
           radarMap.setCenter(lat, lon, state.location.name);
         }
-        const bundle = await fetchMultiModelWeather(lat, lon, { elevationHint });
+        const bundle = await fetchMultiModelWeather(lat, lon, {
+          elevationHint,
+          onRevalidated: (freshBundle) => {
+            if (!freshBundle || state.location.latitude !== lat || state.location.longitude !== lon) return;
+            state.bundle = freshBundle;
+            state.analysis = runAIForecastAnalysis(freshBundle, state.location.name, state.customElevation);
+            renderAllSections();
+            syncAndroidHomeWidget();
+          }
+        });
         state.bundle = bundle;
         state.analysis = runAIForecastAnalysis(bundle, state.location.name, null);
         state.timelineOffset = 0;
         state.dirtyAnalog = true;
         state.dirtyMatrix = true;
+        state.metarObs = null;
+        ui.setMetarObservation(null);
         const slider = document.getElementById("timeline-slider");
         if (slider) slider.value = "0";
         if (elevInput) elevInput.placeholder = `Rak\u0131m (${Math.round(bundle.elevation)}m)`;
         renderAllSections();
+        syncAndroidHomeWidget();
+        fetchNearestMetar(lat, lon).then((metar) => {
+          if (!metar || state.location.latitude !== lat || state.location.longitude !== lon) return;
+          state.metarObs = metar;
+          ui.setMetarObservation(metar);
+          ui.renderMetarStrip(metar, state.analysis?.curSnap?.temperature_2m);
+        }).catch(() => {
+        });
         if (state.prevLocationSnap) {
           updateSynopticDeltaDisplay(state.analysis.nowIdx, true);
         }
@@ -21916,6 +22249,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         if (state.activeTab === "atmosphere") {
           loadAnalogForCurrentLocation();
         }
+        return bundle;
       }
       async function runRouteAnalysis(originObj, destObj, opts = {}) {
         state.dirtyRoute = false;
@@ -21948,6 +22282,24 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         }
       }
       function setupUIEvents() {
+        document.querySelectorAll(".mode-switch-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mode = btn.dataset.mode === "expert" ? "expert" : "standard";
+            state.experienceMode = mode;
+            document.querySelectorAll(".mode-switch-btn").forEach((b) => {
+              b.classList.toggle("active", b.dataset.mode === mode);
+            });
+            ui.setExperienceMode(mode);
+            if (state.analysis && state.bundle) {
+              ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
+              ui.renderSnowAndBriefing(state.analysis);
+              ui.renderSectorTelemetry(state.analysis);
+              if (state.metarObs) {
+                ui.renderMetarStrip(state.metarObs, state.analysis.curSnap?.temperature_2m);
+              }
+            }
+          });
+        });
         document.querySelectorAll(".seg-tab").forEach((btn) => {
           btn.addEventListener("click", () => switchTab(btn.dataset.tab));
         });
@@ -22379,6 +22731,14 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           onRainViewerReady: (meta, frameIdx) => {
             ui.renderRainViewerBar(meta, frameIdx, radarMap?.activeLayer || "radar", state.timelineOffset);
           },
+          onGridStatus: (grid) => {
+            const srcEl = document.getElementById("data-source-pill");
+            if (srcEl && (grid?.sourceMode === "rate-limited-cache" || grid?.sourceMode === "stale-cache")) {
+              const tsStr = grid.cacheTimestamp ? new Date(grid.cacheTimestamp).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "";
+              srcEl.textContent = tsStr ? `Radar 429 \u2014 \xD6nbellek (${tsStr})` : "Radar \u2014 \xD6nbellek Verisi";
+              srcEl.className = "status-pill pill-fallback";
+            }
+          },
           onRoutePointsReady: (start, end) => {
             const btn = document.getElementById("map-route-mode-btn");
             radarMap.setRouteMode(false);
@@ -22414,25 +22774,28 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             updateSimulationBanner();
           }
         });
+        ui.setExperienceMode(state.experienceMode);
         setupUIEvents();
         registerAndroidBackButton(closeTopOverlayFromBack);
-        initBarometerSensor((sensorHpa) => {
-          ui.setSensorPressure(sensorHpa);
+        initBarometerSensor((sensorPayload) => {
+          ui.setSensorPressure(sensorPayload);
           if (state.analysis && state.bundle) {
             ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
           }
         });
-        const splashFailsafe = setTimeout(hideLaunchSplashWhenReady, 5200);
+        const splashFailsafe = setTimeout(() => hideLaunchSplashWhenReady(false), 1800);
         try {
-          await loadLocation(
+          const initialBundle = await loadLocation(
             PRESET_LOCATIONS[0].latitude,
             PRESET_LOCATIONS[0].longitude,
             PRESET_LOCATIONS[0].name,
             PRESET_LOCATIONS[0].elevation
           );
-        } finally {
           clearTimeout(splashFailsafe);
-          hideLaunchSplashWhenReady();
+          hideLaunchSplashWhenReady(Boolean(initialBundle?.fromCache));
+        } catch {
+          clearTimeout(splashFailsafe);
+          hideLaunchSplashWhenReady(false);
         }
         setTimeout(() => {
           if (typeof window.__triggerOTACheck === "function") {

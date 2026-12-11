@@ -8,8 +8,8 @@
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
-<body>
-  <!-- Launch Splash Overlay (2.6s min display + 450ms fade-out, consistent across cold boot & OTA) -->
+<body class="mode-standard">
+  <!-- Smart Single-Layer Launch Splash (500ms if cached, max 1800ms cold boot) -->
   <div id="atmos-launch-splash" class="atmos-launch-splash" aria-hidden="true" style="position:fixed;inset:0;z-index:9999;background:#070d19;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity 0.45s ease;">
     <img src="./assets/icon.png" alt="Gemini Atmos" class="splash-logo-img" style="width:92px;height:92px;border-radius:22px;box-shadow:0 16px 40px rgba(56,189,248,0.28);" onerror="this.style.display='none'" />
     <div class="splash-brand-title" style="font-size:24px;font-weight:600;letter-spacing:-0.3px;color:#ffffff;">Gemini Atmos</div>
@@ -62,6 +62,10 @@
           <input type="text" id="location-search-input" class="glass-input" placeholder="Şehir veya geçit ara..." autocomplete="off" />
           <div id="search-results-dropdown" class="search-results-dropdown"></div>
         </div>
+        <div class="mode-switch-group" role="group" aria-label="Deneyim Modu">
+          <button type="button" id="mode-standard-btn" class="mode-switch-btn active" data-mode="standard">Standart</button>
+          <button type="button" id="mode-expert-btn" class="mode-switch-btn" data-mode="expert">Uzman</button>
+        </div>
         <button type="button" id="unit-toggle-btn" class="glass-pill-btn" title="Sıcaklık ve Hız Birimini Değiştir">°C</button>
         <button type="button" id="topbar-ota-btn" class="glass-pill-btn icon-only" title="Güncellemeleri Denetle">⟳</button>
         <div class="export-menu-wrap">
@@ -105,8 +109,8 @@
         </div>
         <div class="hero-verification-row">
           <span id="hero-run-pill" class="hero-consensus-pill">Run --Z</span>
-          <span id="hero-mos-pill" class="hero-consensus-pill">NWP İç Tutarlılık Sapması: --°C</span>
-          <span id="hero-agreement-pill" class="hero-consensus-pill">Ensemble Uzlaşı: --%</span>
+          <span id="hero-mos-pill" class="hero-consensus-pill expert-only">NWP İç Tutarlılık Sapması: --°C</span>
+          <span id="hero-agreement-pill" class="hero-consensus-pill">Model Uzlaşısı: --%</span>
         </div>
         <p id="hero-coords" class="hero-subline">41.008°K, 28.978°D • Rakım: 39 m</p>
 
@@ -126,13 +130,21 @@
           <span class="delta-dot"></span>
           <span id="synoptic-delta-text">Sinoptik telemetri yükleniyor...</span>
         </div>
+        <div id="hero-metar-strip" class="glass-pill-strip metar-strip hidden">
+          <span class="metar-dot"></span>
+          <div class="metar-strip-body">
+            <span id="hero-metar-text">İstasyon gözlemi alınıyor...</span>
+            <code id="hero-metar-raw" class="metar-raw-code expert-only"></code>
+          </div>
+        </div>
       </section>
 
-      <!-- Live Elevation & Micro-Climate Slider -->
+      <!-- Adiabatic Elevation Simulation Slider -->
       <section class="glass-card elevation-bento">
         <div class="card-head-row">
-          <span class="card-kicker">⛰️ CANLI RAKIM &amp; MİKRO-İKLİM KAYDIRICISI</span>
+          <span class="card-kicker">⛰️ ADİYABATİK YÜKSEKLİK SİMÜLASYONU</span>
           <div class="elev-controls-right">
+            <span id="grid-res-badge" class="elev-delta-badge grid-res-pill">ECMWF ~9 km / ICON ~7 km</span>
             <span id="live-elev-delta" class="elev-delta-badge">Lapse: 0.0°C</span>
             <strong id="live-elev-val" class="elev-val-readout">39 m</strong>
             <button type="button" id="reset-elev-btn" class="glass-pill-btn btn-xs">Gerçek Rakım</button>
@@ -194,14 +206,15 @@
             <div class="dial-card-body">
               <canvas id="barometer-dial-canvas" class="dial-canvas"></canvas>
               <div id="kpi-pressure" class="dial-bottom-readout">-- hPa</div>
+              <div id="baro-sensor-badge" class="baro-sensor-badge hidden"></div>
             </div>
           </div>
 
           <!-- Snow Physics, Nakaya Crystal & Black Ice (Wide Bento Card) -->
           <div class="glass-card bento-card bento-span-2">
             <div class="card-head-row">
-              <span class="card-kicker">❄️ KAR FİZİĞİ, NAKAYA KRİSTALİ &amp; GİZLİ BUZLANMA</span>
-              <span class="card-sub-meta">Stull Tw • P10/P50/P90 • Albedo Ayazı</span>
+              <span class="card-kicker" id="snow-card-kicker">❄️ KAR &amp; YOL BUZLANMA DURUMU</span>
+              <span id="snow-card-submeta" class="card-sub-meta">Kar ve gizli buzlanma özeti</span>
             </div>
             <div class="snow-bento-layout">
               <div class="snow-metrics">

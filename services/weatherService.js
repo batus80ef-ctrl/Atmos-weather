@@ -5,7 +5,7 @@
  * IndexedDB + memory caching, redundant OSRM routing, and deterministic physics fallback engine.
  */
 
-import { idbGet, idbSet } from './idbCache.js';
+import { idbGet, idbGetEntry, idbSet } from './idbCache.js';
 
 export const HOURLY_VARS = [
   'temperature_2m',
@@ -70,7 +70,8 @@ const ENDPOINTS = {
   geocoding: 'https://geocoding-api.open-meteo.com/v1/search',
   rainviewer: 'https://api.rainviewer.com/public/weather-maps.json',
   osrm: 'https://router.project-osrm.org/route/v1/driving',
-  osrmBackup: 'https://routing.openstreetmap.de/routed-car/route/v1/driving'
+  osrmBackup: 'https://routing.openstreetmap.de/routed-car/route/v1/driving',
+  metar: 'https://aviationweather.gov/api/data/metar'
 };
 
 export function getActiveNWPRunCycle() {
@@ -121,6 +122,19 @@ function cacheKey(prefix, lat, lon, extra = '') {
   return `atmos_pro_v2_${prefix}_${Number(lat).toFixed(2)}_${Number(lon).toFixed(2)}${extra ? '_' + extra : ''}`;
 }
 
+async function getCacheEntryAsync(key, ttlMs = CACHE_TTL_MS) {
+  const mem = memoryCache.get(key);
+  if (mem && mem.data) {
+    return { ts: mem.ts, data: mem.data, stale: Date.now() - mem.ts >= ttlMs };
+  }
+  const fromIdb = await idbGetEntry(key);
+  if (fromIdb && fromIdb.data) {
+    memoryCache.set(key, { ts: fromIdb.ts, data: fromIdb.data });
+    return { ts: fromIdb.ts, data: fromIdb.data, stale: Date.now() - fromIdb.ts >= ttlMs };
+  }
+  return null;
+}
+
 async function getCachedAsync(key) {
   const mem = memoryCache.get(key);
   if (mem && Date.now() - mem.ts < CACHE_TTL_MS) return mem.data;
@@ -138,21 +152,29 @@ function setCached(key, data) {
   idbSet(key, data).catch(() => {});
 }
 
-async function fetchJsonWithRetry(url, timeoutMs = 8500, retries = 1) {
+async function fetchJsonWithRetry(url, timeoutMs = 6000, retries = 1) {
+  const effectiveTimeout = Math.min(Math.max(1500, safeNum(timeoutMs, 6000)), 6000);
   let lastErr = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
     try {
       const res = await fetch(url, { signal: controller.signal });
       clearTimeout(timer);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const httpErr = new Error(`HTTP ${res.status}`);
+        httpErr.status = res.status;
+        throw httpErr;
+      }
       return await res.json();
     } catch (err) {
       clearTimeout(timer);
       lastErr = err;
+      if (err?.status === 429) {
+        throw err;
+      }
       if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
       }
     }
   }
@@ -645,6 +667,7 @@ function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson
     hindcast,
     ensembleSpread,
     nwpRunCycle: getActiveNWPRunCycle(),
+    gridResolutionLabel: 'ECMWF ~9 km / ICON ~7 km',
     sourceMode: 'live-api',
     fetchedAt: new Date().toISOString()
   };
@@ -652,17 +675,11 @@ function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson
 
 /**
  * Fetches live multi-model forecast (ECMWF, GFS, ICON) + Air Quality + 72h Hindcast + Ensemble API,
- * using cache first unless forceRefresh is true, and seamlessly falling back
- * to the deterministic physics engine if offline or rate-limited.
+ * using IndexedDB stale-while-revalidate + 6000ms AbortController timeout + HTTP 429 cache preservation.
  */
-export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, elevationHint = null } = {}) {
+export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, elevationHint = null, onRevalidated = null } = {}) {
   const key = cacheKey('mm_forecast', lat, lon);
-  if (!forceRefresh) {
-    const cached = await getCachedAsync(key);
-    if (cached) {
-      return { ...cached, sourceMode: cached.sourceMode === 'physics-fallback' ? 'physics-fallback' : 'cached-api' };
-    }
-  }
+  const cacheEntry = !forceRefresh ? await getCacheEntryAsync(key, CACHE_TTL_MS) : null;
 
   const latStr = String(Number(lat).toFixed(4));
   const lonStr = String(Number(lon).toFixed(4));
@@ -705,16 +722,17 @@ export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, e
     timezone: 'auto'
   });
 
-  try {
+  const fetchLiveBundle = async () => {
     const [forecastRes, aqRes, prevRes, ensRes] = await Promise.allSettled([
-      fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 9500, 1),
-      fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6500, 0),
-      fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 7500, 0),
-      fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 8500, 0)
+      fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 1),
+      fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6000, 0),
+      fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 6000, 0),
+      fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 6000, 0)
     ]);
 
     if (forecastRes.status !== 'fulfilled' || !forecastRes.value?.hourly?.time?.length) {
-      throw new Error('Forecast API unavailable');
+      const err = forecastRes.status === 'rejected' ? forecastRes.reason : new Error('Forecast API unavailable');
+      throw err;
     }
 
     const aqData = aqRes.status === 'fulfilled' ? aqRes.value : null;
@@ -723,12 +741,148 @@ export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, e
 
     const bundle = normalizeMultiModelResponse(forecastRes.value, aqData, prevData, ensData, lat, lon);
     setCached(key, bundle);
-    return bundle;
-  } catch (err) {
-    console.warn('[WeatherService] Live API fallback activated:', err.message);
-    const fallback = generatePhysicsFallbackBundle(lat, lon, elevationHint);
-    return fallback;
+    return { ...bundle, fromCache: false, cacheTimestamp: Date.now() };
+  };
+
+  if (cacheEntry?.data) {
+    if (cacheEntry.stale && typeof onRevalidated === 'function') {
+      fetchLiveBundle()
+        .then((fresh) => onRevalidated(fresh))
+        .catch(() => {});
+    }
+    const mode = cacheEntry.data.sourceMode === 'physics-fallback'
+      ? 'physics-fallback'
+      : cacheEntry.stale
+      ? 'stale-cache'
+      : 'cached-api';
+    return {
+      ...cacheEntry.data,
+      gridResolutionLabel: cacheEntry.data.gridResolutionLabel || 'ECMWF ~9 km / ICON ~7 km',
+      sourceMode: mode,
+      cacheTimestamp: cacheEntry.ts,
+      fromCache: true
+    };
   }
+
+  try {
+    return await fetchLiveBundle();
+  } catch (err) {
+    console.warn('[WeatherService] Live API fallback activated:', err?.message);
+    const staleEntry = await getCacheEntryAsync(key, Infinity);
+    if (staleEntry?.data) {
+      return {
+        ...staleEntry.data,
+        gridResolutionLabel: staleEntry.data.gridResolutionLabel || 'ECMWF ~9 km / ICON ~7 km',
+        sourceMode: err?.status === 429 ? 'rate-limited-cache' : 'stale-cache',
+        cacheTimestamp: staleEntry.ts,
+        fromCache: true
+      };
+    }
+    const fallback = generatePhysicsFallbackBundle(lat, lon, elevationHint);
+    return { ...fallback, gridResolutionLabel: 'ECMWF ~9 km / ICON ~7 km', fromCache: false };
+  }
+}
+
+/**
+ * Fetches nearest real ground station METAR observation via AviationWeather.gov,
+ * with Open-Meteo current surface fallback when METAR is CORS-blocked or out of range.
+ */
+export async function fetchNearestMetar(lat, lon) {
+  const key = cacheKey('metar_v1', lat, lon);
+  const cached = await getCacheEntryAsync(key, 15 * 60 * 1000);
+  if (cached && !cached.stale) {
+    return { ...cached.data, fromCache: true, cacheTimestamp: cached.ts };
+  }
+
+  const haversineKm = (aLat, aLon, bLat, bLon) => {
+    const r = (d) => (d * Math.PI) / 180;
+    const dLat = r(bLat - aLat);
+    const dLon = r(bLon - aLon);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(r(aLat)) * Math.cos(r(bLat)) * Math.sin(dLon / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
+  try {
+    const minLat = clamp(lat - 0.85, -85, 85).toFixed(3);
+    const maxLat = clamp(lat + 0.85, -85, 85).toFixed(3);
+    const minLon = clamp(lon - 0.95, -179, 179).toFixed(3);
+    const maxLon = clamp(lon + 0.95, -179, 179).toFixed(3);
+    const metarUrl = `${ENDPOINTS.metar}?bbox=${minLat},${minLon},${maxLat},${maxLon}&format=json`;
+    const list = await fetchJsonWithRetry(metarUrl, 6000, 0);
+    if (Array.isArray(list) && list.length > 0) {
+      let best = null;
+      let bestDist = Infinity;
+      for (const m of list) {
+        const mLat = Number(m.lat);
+        const mLon = Number(m.lon);
+        if (!Number.isFinite(mLat) || !Number.isFinite(mLon)) continue;
+        const dKm = haversineKm(lat, lon, mLat, mLon);
+        if (dKm < bestDist) {
+          bestDist = dKm;
+          best = m;
+        }
+      }
+      if (best && Number.isFinite(Number(best.temp))) {
+        const out = {
+          stationId: String(best.icaoId || best.stationId || 'METAR'),
+          stationName: String(best.name || best.icaoId || 'Havalimanı İstasyonu'),
+          distKm: Number(bestDist.toFixed(1)),
+          tempC: Number(Number(best.temp).toFixed(1)),
+          dewC: Number.isFinite(Number(best.dewp)) ? Number(Number(best.dewp).toFixed(1)) : null,
+          altimHpa: Number.isFinite(Number(best.altim)) ? Number(Number(best.altim).toFixed(1)) : null,
+          windKmh: Number.isFinite(Number(best.wspd)) ? Math.round(Number(best.wspd) * 1.852) : null,
+          windDirDeg: Number.isFinite(Number(best.wdir)) ? Math.round(Number(best.wdir)) : null,
+          rawOb: String(best.rawOb || ''),
+          obsTime: String(best.reportTime || best.obsTime || new Date().toISOString()),
+          isMetar: true,
+          source: 'aviationweather-metar',
+          cacheTimestamp: Date.now()
+        };
+        setCached(key, out);
+        return out;
+      }
+    }
+  } catch {
+    // AviationWeather unavailable or CORS-blocked on localhost; fallback below
+  }
+
+  if (cached?.data) {
+    return { ...cached.data, source: 'stale-metar-cache', cacheTimestamp: cached.ts };
+  }
+
+  try {
+    const params = new URLSearchParams({
+      latitude: Number(lat).toFixed(4),
+      longitude: Number(lon).toFixed(4),
+      current: 'temperature_2m,relative_humidity_2m,dew_point_2m,pressure_msl,wind_speed_10m,wind_direction_10m',
+      forecast_days: '1',
+      timezone: 'auto'
+    });
+    const curJson = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 0);
+    const cur = curJson?.current;
+    if (cur && Number.isFinite(Number(cur.temperature_2m))) {
+      const out = {
+        stationId: 'OM-GRID',
+        stationName: 'Open-Meteo Yüzey Analizi',
+        distKm: 0,
+        tempC: Number(Number(cur.temperature_2m).toFixed(1)),
+        dewC: Number.isFinite(Number(cur.dew_point_2m)) ? Number(Number(cur.dew_point_2m).toFixed(1)) : null,
+        altimHpa: Number.isFinite(Number(cur.pressure_msl)) ? Number(Number(cur.pressure_msl).toFixed(1)) : null,
+        windKmh: Number.isFinite(Number(cur.wind_speed_10m)) ? Math.round(Number(cur.wind_speed_10m)) : null,
+        windDirDeg: Number.isFinite(Number(cur.wind_direction_10m)) ? Math.round(Number(cur.wind_direction_10m)) : null,
+        rawOb: null,
+        obsTime: String(cur.time || new Date().toISOString()),
+        isMetar: false,
+        source: 'open-meteo-surface',
+        cacheTimestamp: Date.now()
+      };
+      setCached(key, out);
+      return out;
+    }
+  } catch {
+    // Offline
+  }
+  return null;
 }
 
 /**
@@ -947,8 +1101,10 @@ export async function fetchSynopticGrid(bounds, { rows = 6, cols = 7, centerRef 
   const maxLon = clamp(snapUp(safeNum(bounds?.east, 44)), minLon + 2.0, 179);
 
   const gKey = `grid_v3_${minLat.toFixed(1)}_${maxLat.toFixed(1)}_${minLon.toFixed(1)}_${maxLon.toFixed(1)}_${rows}x${cols}`;
-  const mem = memoryCache.get(gKey);
-  if (mem && Date.now() - mem.ts < 15 * 60 * 1000) return mem.data;
+  const gridCache = await getCacheEntryAsync(gKey, 15 * 60 * 1000);
+  if (gridCache && !gridCache.stale) {
+    return { ...gridCache.data, cacheTimestamp: gridCache.ts };
+  }
 
   const lats = [];
   const lons = [];
@@ -987,7 +1143,7 @@ export async function fetchSynopticGrid(bounds, { rows = 6, cols = 7, centerRef 
   });
 
   try {
-    const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 9000, 0);
+    const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 0);
     const list = Array.isArray(raw) ? raw : [raw];
     if (list.length !== lats.length || !list[0]?.hourly?.time?.length) {
       throw new Error('Unexpected synoptic grid shape');
@@ -1016,11 +1172,19 @@ export async function fetchSynopticGrid(bounds, { rows = 6, cols = 7, centerRef 
       times,
       nowIdx,
       cells,
-      sourceMode: 'live-grid'
+      sourceMode: 'live-grid',
+      cacheTimestamp: Date.now()
     };
-    memoryCache.set(gKey, { ts: Date.now(), data: out });
+    setCached(gKey, out);
     return out;
-  } catch {
+  } catch (err) {
+    if (gridCache?.data) {
+      return {
+        ...gridCache.data,
+        sourceMode: err?.status === 429 ? 'rate-limited-cache' : 'stale-cache',
+        cacheTimestamp: gridCache.ts
+      };
+    }
     const fb = buildFallbackSynopticGrid(minLat, maxLat, minLon, maxLon, rows, cols, centerRef);
     return fb;
   }
@@ -1096,8 +1260,10 @@ export async function fetchPointSpotWeather(lat, lon, hourOffset = 0) {
  */
 export async function fetchOSRMRoute(lat1, lon1, lat2, lon2) {
   const key = `osrm_v2_${Number(lat1).toFixed(3)}_${Number(lon1).toFixed(3)}_${Number(lat2).toFixed(3)}_${Number(lon2).toFixed(3)}`;
-  const cached = await getCachedAsync(key);
-  if (cached) return cached;
+  const cachedEntry = await getCacheEntryAsync(key, CACHE_TTL_MS);
+  if (cachedEntry && !cachedEntry.stale) {
+    return cachedEntry.data;
+  }
 
   const coordsPath = `${Number(lon1).toFixed(5)},${Number(lat1).toFixed(5)};${Number(lon2).toFixed(5)},${Number(lat2).toFixed(5)}?overview=full&geometries=geojson&alternatives=true`;
   const candidates = [
@@ -1105,10 +1271,12 @@ export async function fetchOSRMRoute(lat1, lon1, lat2, lon2) {
     { url: `${ENDPOINTS.osrmBackup}/${coordsPath}`, mode: 'backup-osrm-de' }
   ];
 
+  let hitRateLimit = false;
   for (const cand of candidates) {
     try {
-      const json = await fetchJsonWithRetry(cand.url, 8000, 0);
+      const json = await fetchJsonWithRetry(cand.url, 6000, 0);
       if (json?.code === 'Ok' && Array.isArray(json.routes) && json.routes.length > 0) {
+        const nowTs = Date.now();
         const routes = json.routes.map((rt, idx) => {
           const rawCoords = Array.isArray(rt?.geometry?.coordinates) ? rt.geometry.coordinates : [];
           const pts = rawCoords.map(([lon, lat]) => ({ lat: Number(lat), lon: Number(lon) }));
@@ -1119,15 +1287,24 @@ export async function fetchOSRMRoute(lat1, lon1, lat2, lon2) {
             durationSec: Math.max(300, Math.round(safeNum(rt.duration, 3600))),
             summaryName: legSummary,
             geometryPoints: pts,
-            sourceMode: cand.mode
+            sourceMode: cand.mode,
+            cacheTimestamp: nowTs
           };
         });
         setCached(key, routes);
         return routes;
       }
-    } catch {
-      // Try next OSRM mirror
+    } catch (err) {
+      if (err?.status === 429) hitRateLimit = true;
     }
+  }
+
+  if (cachedEntry?.data?.length) {
+    return cachedEntry.data.map((rt) => ({
+      ...rt,
+      sourceMode: hitRateLimit ? 'rate-limited-cache' : 'stale-cache',
+      cacheTimestamp: cachedEntry.ts
+    }));
   }
 
   // Fallback interpolated corridor when all OSRM mirrors fail
@@ -1202,7 +1379,7 @@ export async function fetchRouteCorridorWeather(waypoints) {
   });
 
   try {
-    const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 9500, 1);
+    const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 1);
     const list = Array.isArray(raw) ? raw : [raw];
     if (list.length !== waypoints.length) throw new Error('Corridor batch mismatch');
     return list.map((item, idx) => ({

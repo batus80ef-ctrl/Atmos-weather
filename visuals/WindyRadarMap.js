@@ -40,7 +40,7 @@ const MS_EDGE_TABLE = {
 };
 
 export class WindyRadarMap {
-  constructor(canvas, { onSelectLocation, onInspectPoint, onRoutePointsReady, onHoverTelemetry, onRainViewerReady } = {}) {
+  constructor(canvas, { onSelectLocation, onInspectPoint, onRoutePointsReady, onHoverTelemetry, onRainViewerReady, onGridStatus } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.wrapEl = canvas.parentElement;
@@ -51,6 +51,7 @@ export class WindyRadarMap {
     this.onRoutePointsReady = onRoutePointsReady;
     this.onHoverTelemetry = onHoverTelemetry;
     this.onRainViewerReady = onRainViewerReady;
+    this.onGridStatus = onGridStatus;
 
     this.centerLat = 39.8;
     this.centerLon = 32.6;
@@ -439,6 +440,7 @@ export class WindyRadarMap {
     this.gridData = grid;
     this.scalarDirty = true;
     this._clearTrails();
+    if (this.onGridStatus) this.onGridStatus(grid);
   }
 
   async _handleMapClick(lat, lon) {

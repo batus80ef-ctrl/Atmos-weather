@@ -675,6 +675,7 @@ export function evaluateRouteForDeparture(corridorContext, departureMs, vehicleK
     weatherDelayMin,
     durationSec: Math.round(finalDurationSec),
     routeSourceMode: activeRoute.sourceMode,
+    routeCacheTimestamp: activeRoute.cacheTimestamp || null,
     activeRouteIndex: activeRoute.index,
     activeRouteSummary: activeRoute.summaryName,
     alternatives: (routesList || []).map((r) => ({
