@@ -181,8 +181,8 @@ function setCached(key, data) {
   idbSet(key, data).catch(() => {});
 }
 
-async function fetchJsonWithRetry(url, timeoutMs = 6000, retries = 1) {
-  const effectiveTimeout = Math.min(Math.max(1500, safeNum(timeoutMs, 6000)), 6000);
+async function fetchJsonWithRetry(url, timeoutMs = 8000, retries = 1) {
+  const effectiveTimeout = Math.min(Math.max(1500, safeNum(timeoutMs, 8000)), 8000);
   let lastErr = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const controller = new AbortController();
@@ -568,9 +568,11 @@ function parseEnsembleSpread(ensJson, times) {
 
 function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson, lat, lon) {
   const hourly = forecastJson.hourly || {};
+  const current = forecastJson.current || {};
   const times = hourly.time || [];
   const len = times.length;
   const elev = safeNum(forecastJson.elevation, estimateFallbackElevation(lat, lon));
+  const curMslFallback = Number.isFinite(Number(current.pressure_msl)) ? Number(current.pressure_msl) : null;
 
   const models = {};
   MODELS.forEach((m) => {
@@ -615,7 +617,8 @@ function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson
             if (v === 'pressure_msl') {
               const sp = models[m.key].surface_pressure[i] ?? 1005;
               const tk = (Number.isFinite(t2) ? t2 : 12) + 0.0065 * Math.max(0, elev) + 273.15;
-              models[m.key][v][i] = Number(clamp(sp * Math.pow(Math.max(0.4, 1 - (0.0065 * Math.max(0, elev)) / tk), -5.257), 920, 1065).toFixed(1));
+              const computedMsl = Number(clamp(sp * Math.pow(Math.max(0.4, 1 - (0.0065 * Math.max(0, elev)) / tk), -5.257), 920, 1065).toFixed(1));
+              models[m.key][v][i] = Number.isFinite(curMslFallback) ? curMslFallback : computedMsl;
             } else if (v === 'freezing_level_height') {
               models[m.key][v][i] = Math.round(clamp(elev + Math.max(0, t2) * 154, 0, 5000));
             } else if (v === 'visibility') {
@@ -725,7 +728,7 @@ async function fetchMetNoBackupBundle(lat, lon, elevationHint = null) {
 
   if (!json) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch(metNoUrl, {
         headers: { Accept: 'application/json' },
@@ -877,6 +880,7 @@ export async function fetchMultiModelWeather(
       ? {
           latitude: latStr,
           longitude: lonStr,
+          current: 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,pressure_msl',
           hourly: HOURLY_VARS.join(','),
           models: MODELS.map((m) => m.id).join(','),
           past_days: '3',
@@ -886,6 +890,7 @@ export async function fetchMultiModelWeather(
       : {
           latitude: latStr,
           longitude: lonStr,
+          current: 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,pressure_msl',
           hourly: STANDARD_HOURLY_VARS.join(','),
           past_days: '1',
           forecast_days: '10',
@@ -929,16 +934,16 @@ export async function fetchMultiModelWeather(
       });
 
       [forecastRes, aqRes, prevRes, ensRes] = await Promise.allSettled([
-        fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 1),
-        fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6000, 0),
-        fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 6000, 0),
-        fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 6000, 0)
+        fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 8000, 1),
+        fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 8000, 0),
+        fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 8000, 0),
+        fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 8000, 0)
       ]);
     } else {
       // Standard mode: lightweight basic forecast + air quality only (lazy heavy calls deferred)
       [forecastRes, aqRes] = await Promise.allSettled([
-        fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 1),
-        fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6000, 0)
+        fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 8000, 1),
+        fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 8000, 0)
       ]);
     }
 

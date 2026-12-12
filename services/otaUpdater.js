@@ -118,7 +118,7 @@ export async function checkForOTAUpdate() {
     // 2. Web / fallback check via GitHub Releases API (6000ms AbortController)
     if (!meta) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
+      const timer = setTimeout(() => controller.abort(), 8000);
       try {
         const res = await fetch(`${RELEASES_LATEST_API}?t=${bust}`, {
           headers: { Accept: 'application/vnd.github+json' },
@@ -211,7 +211,7 @@ export async function applyOTAUpdate(updateInfo, onProgress = null) {
 
   if (!zipBytes) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(() => controller.abort(), 8000);
     const res = await fetch(targetUrl, { cache: 'no-store', signal: controller.signal });
     clearTimeout(timer);
     if (!res.ok) throw new Error(`ZIP indirilemedi (HTTP ${res.status})`);

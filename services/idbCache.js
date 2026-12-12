@@ -13,6 +13,13 @@ function openDB() {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise((resolve) => {
+    let settled = false;
+    const guard = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, 1500);
     try {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -21,10 +28,33 @@ function openDB() {
           db.createObjectStore(STORE_NAME);
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(guard);
+          resolve(req.result);
+        }
+      };
+      req.onerror = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(guard);
+          resolve(null);
+        }
+      };
+      req.onblocked = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(guard);
+          resolve(null);
+        }
+      };
     } catch {
-      resolve(null);
+      if (!settled) {
+        settled = true;
+        clearTimeout(guard);
+        resolve(null);
+      }
     }
   });
   return dbPromise;
@@ -34,10 +64,20 @@ export async function idbGetEntry(key) {
   const db = await openDB();
   if (!db) return null;
   return new Promise((resolve) => {
+    let settled = false;
+    const guard = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, 1500);
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(key);
       req.onsuccess = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(guard);
         const entry = req.result;
         if (entry && entry.data) {
           resolve({ ts: Number(entry.ts) || Date.now(), data: entry.data });
@@ -45,9 +85,19 @@ export async function idbGetEntry(key) {
           resolve(null);
         }
       };
-      req.onerror = () => resolve(null);
+      req.onerror = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(guard);
+          resolve(null);
+        }
+      };
     } catch {
-      resolve(null);
+      if (!settled) {
+        settled = true;
+        clearTimeout(guard);
+        resolve(null);
+      }
     }
   });
 }

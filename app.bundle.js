@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T11:57:08.282Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T12:07:54.691Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -27,6 +27,13 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     if (typeof indexedDB === "undefined") return Promise.resolve(null);
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve2) => {
+      let settled = false;
+      const guard = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve2(null);
+        }
+      }, 1500);
       try {
         const req = indexedDB.open(DB_NAME, 1);
         req.onupgradeneeded = () => {
@@ -35,10 +42,33 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             db.createObjectStore(STORE_NAME);
           }
         };
-        req.onsuccess = () => resolve2(req.result);
-        req.onerror = () => resolve2(null);
+        req.onsuccess = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(guard);
+            resolve2(req.result);
+          }
+        };
+        req.onerror = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(guard);
+            resolve2(null);
+          }
+        };
+        req.onblocked = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(guard);
+            resolve2(null);
+          }
+        };
       } catch {
-        resolve2(null);
+        if (!settled) {
+          settled = true;
+          clearTimeout(guard);
+          resolve2(null);
+        }
       }
     });
     return dbPromise;
@@ -47,10 +77,20 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     const db = await openDB();
     if (!db) return null;
     return new Promise((resolve2) => {
+      let settled = false;
+      const guard = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve2(null);
+        }
+      }, 1500);
       try {
         const tx = db.transaction(STORE_NAME, "readonly");
         const req = tx.objectStore(STORE_NAME).get(key);
         req.onsuccess = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(guard);
           const entry = req.result;
           if (entry && entry.data) {
             resolve2({ ts: Number(entry.ts) || Date.now(), data: entry.data });
@@ -58,9 +98,19 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             resolve2(null);
           }
         };
-        req.onerror = () => resolve2(null);
+        req.onerror = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(guard);
+            resolve2(null);
+          }
+        };
       } catch {
-        resolve2(null);
+        if (!settled) {
+          settled = true;
+          clearTimeout(guard);
+          resolve2(null);
+        }
       }
     });
   }
@@ -146,8 +196,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     idbSet(key, data).catch(() => {
     });
   }
-  async function fetchJsonWithRetry(url, timeoutMs = 6e3, retries = 1) {
-    const effectiveTimeout = Math.min(Math.max(1500, safeNum(timeoutMs, 6e3)), 6e3);
+  async function fetchJsonWithRetry(url, timeoutMs = 8e3, retries = 1) {
+    const effectiveTimeout = Math.min(Math.max(1500, safeNum(timeoutMs, 8e3)), 8e3);
     let lastErr = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
       const controller = new AbortController();
@@ -482,9 +532,11 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
   }
   function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson, lat, lon) {
     const hourly = forecastJson.hourly || {};
+    const current = forecastJson.current || {};
     const times = hourly.time || [];
     const len = times.length;
     const elev = safeNum(forecastJson.elevation, estimateFallbackElevation(lat, lon));
+    const curMslFallback = Number.isFinite(Number(current.pressure_msl)) ? Number(current.pressure_msl) : null;
     const models = {};
     MODELS.forEach((m) => {
       models[m.key] = {};
@@ -521,7 +573,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
               if (v === "pressure_msl") {
                 const sp = models[m.key].surface_pressure[i2] ?? 1005;
                 const tk = (Number.isFinite(t2) ? t2 : 12) + 65e-4 * Math.max(0, elev) + 273.15;
-                models[m.key][v][i2] = Number(clamp(sp * Math.pow(Math.max(0.4, 1 - 65e-4 * Math.max(0, elev) / tk), -5.257), 920, 1065).toFixed(1));
+                const computedMsl = Number(clamp(sp * Math.pow(Math.max(0.4, 1 - 65e-4 * Math.max(0, elev) / tk), -5.257), 920, 1065).toFixed(1));
+                models[m.key][v][i2] = Number.isFinite(curMslFallback) ? curMslFallback : computedMsl;
               } else if (v === "freezing_level_height") {
                 models[m.key][v][i2] = Math.round(clamp(elev + Math.max(0, t2) * 154, 0, 5e3));
               } else if (v === "visibility") {
@@ -624,7 +677,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     }
     if (!json) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6e3);
+      const timer = setTimeout(() => controller.abort(), 8e3);
       try {
         const res = await fetch(metNoUrl, {
           headers: { Accept: "application/json" },
@@ -750,6 +803,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       isExpert ? {
         latitude: latStr,
         longitude: lonStr,
+        current: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,pressure_msl",
         hourly: HOURLY_VARS.join(","),
         models: MODELS.map((m) => m.id).join(","),
         past_days: "3",
@@ -758,6 +812,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       } : {
         latitude: latStr,
         longitude: lonStr,
+        current: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,pressure_msl",
         hourly: STANDARD_HOURLY_VARS.join(","),
         past_days: "1",
         forecast_days: "10",
@@ -796,15 +851,15 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           timezone: "auto"
         });
         [forecastRes, aqRes, prevRes, ensRes] = await Promise.allSettled([
-          fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6e3, 1),
-          fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6e3, 0),
-          fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 6e3, 0),
-          fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 6e3, 0)
+          fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 8e3, 1),
+          fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 8e3, 0),
+          fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 8e3, 0),
+          fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 8e3, 0)
         ]);
       } else {
         [forecastRes, aqRes] = await Promise.allSettled([
-          fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6e3, 1),
-          fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6e3, 0)
+          fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 8e3, 1),
+          fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 8e3, 0)
         ]);
       }
       if (forecastRes.status !== "fulfilled" || !forecastRes.value?.hourly?.time?.length) {
@@ -22713,7 +22768,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       }
       if (!meta) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 6e3);
+        const timer = setTimeout(() => controller.abort(), 8e3);
         try {
           const res = await fetch(`${RELEASES_LATEST_API}?t=${bust}`, {
             headers: { Accept: "application/vnd.github+json" },
@@ -22794,7 +22849,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     }
     if (!zipBytes) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15e3);
+      const timer = setTimeout(() => controller.abort(), 8e3);
       const res = await fetch(targetUrl, { cache: "no-store", signal: controller.signal });
       clearTimeout(timer);
       if (!res.ok) throw new Error(`ZIP indirilemedi (HTTP ${res.status})`);
@@ -22972,6 +23027,14 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         loadingExpert: false,
         bootConfirmed: false
       };
+      function safeRun(label, fn) {
+        try {
+          return fn();
+        } catch (err2) {
+          console.warn(`[Atmos Isolation] ${label} failed:`, err2);
+          return void 0;
+        }
+      }
       function tryConfirmBootSuccess() {
         if (state.bootConfirmed) return;
         const heroTemp = document.getElementById("hero-temp")?.textContent?.trim() || "";
@@ -23128,13 +23191,15 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         if (!state.analysis) return;
         const ens = state.analysis.ensemble;
         const sim = state.analysis.simRows[idx] || state.analysis.curSim;
-        const curT = ens.temperature_2m[idx];
-        const curP = ens.surface_pressure[idx];
+        const curT = Number.isFinite(Number(ens.temperature_2m?.[idx])) ? Number(ens.temperature_2m[idx]) : 0;
+        const curP = Number.isFinite(Number(ens.surface_pressure?.[idx])) ? Number(ens.surface_pressure[idx]) : 1013;
         const curPhase = sim.phase || "Bilinmiyor";
         if (isLocationChange && state.prevLocationSnap && state.prevLocationSnap.name !== state.location.name) {
           const prev = state.prevLocationSnap;
-          const dT2 = curT - prev.tempC;
-          const dP2 = curP - prev.pressureHpa;
+          const prevTemp = Number.isFinite(Number(prev.tempC)) ? Number(prev.tempC) : curT;
+          const prevPress = Number.isFinite(Number(prev.pressureHpa)) ? Number(prev.pressureHpa) : curP;
+          const dT2 = curT - prevTemp;
+          const dP2 = curP - prevPress;
           const tStr = `${dT2 >= 0 ? "+" : ""}${dT2.toFixed(1)}\xB0C ${dT2 < 0 ? "daha so\u011Fuk" : "daha s\u0131cak"}`;
           const pStr = `${dP2 >= 0 ? "+" : ""}${dP2.toFixed(1)} hPa`;
           const phaseTxt2 = prev.phase === curPhase ? `faz ${curPhase}` : `faz ${prev.phase} \u2192 ${curPhase}`;
@@ -23142,8 +23207,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           return;
         }
         const prevIdx = Math.max(0, idx - 1);
-        const prevT = ens.temperature_2m[prevIdx];
-        const prevP = ens.surface_pressure[prevIdx];
+        const prevT = Number.isFinite(Number(ens.temperature_2m?.[prevIdx])) ? Number(ens.temperature_2m[prevIdx]) : curT;
+        const prevP = Number.isFinite(Number(ens.surface_pressure?.[prevIdx])) ? Number(ens.surface_pressure[prevIdx]) : curP;
         const prevPhase = state.analysis.simRows[prevIdx]?.phase || curPhase;
         const dT = curT - prevT;
         const dP = curP - prevP;
@@ -23160,50 +23225,56 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         const ens = state.analysis.ensemble;
         const sim = state.analysis.simRows[idx] || state.analysis.curSim;
         const cel = computeCelestialState(ens.times[idx], state.bundle.latitude, state.bundle.longitude);
-        ui.renderHeaderMetrics(state.analysis, state.bundle, offset);
-        document.querySelectorAll(".hour-card").forEach((el) => {
-          el.classList.toggle("active", Number(el.dataset.off) === offset);
+        safeRun("headerMetricsImmediate", () => ui.renderHeaderMetrics(state.analysis, state.bundle, offset));
+        safeRun("hourCardHighlight", () => {
+          document.querySelectorAll(".hour-card").forEach((el) => {
+            el.classList.toggle("active", Number(el.dataset.off) === offset);
+          });
         });
         if (atmosphere) {
-          atmosphere.updateState({
-            sunAltDeg: cel.sunAltDeg,
-            sunAzDeg: cel.sunAzDeg,
-            moonAltDeg: cel.moonAltDeg,
-            phaseFrac: cel.phaseFrac,
-            cloudLow: ens.cloud_cover_low[idx],
-            cloudMid: ens.cloud_cover_mid[idx],
-            cloudHigh: ens.cloud_cover_high[idx],
-            windKmh: ens.wind_speed_10m[idx],
-            windDirDeg: ens.wind_direction_10m[idx],
-            precipMm: ens.precipitation[idx],
-            snowFraction: sim.snowFraction ?? 0,
-            crystalType: sim.crystalMorphology?.type || "",
-            netSnowDepthCm: sim.netSnowDepthCm ?? 0,
-            visibilityM: ens.visibility[idx],
-            cape: ens.cape[idx],
-            tempC: ens.temperature_2m[idx],
-            elevationM: ens.targetElevation,
-            inversion: state.analysis.sounding.surfaceInversion
+          safeRun("atmosphereUpdate", () => {
+            atmosphere.updateState({
+              sunAltDeg: cel.sunAltDeg,
+              sunAzDeg: cel.sunAzDeg,
+              moonAltDeg: cel.moonAltDeg,
+              phaseFrac: cel.phaseFrac,
+              cloudLow: ens.cloud_cover_low[idx],
+              cloudMid: ens.cloud_cover_mid[idx],
+              cloudHigh: ens.cloud_cover_high[idx],
+              windKmh: ens.wind_speed_10m[idx],
+              windDirDeg: ens.wind_direction_10m[idx],
+              precipMm: ens.precipitation[idx],
+              snowFraction: sim.snowFraction ?? 0,
+              crystalType: sim.crystalMorphology?.type || "",
+              netSnowDepthCm: sim.netSnowDepthCm ?? 0,
+              visibilityM: ens.visibility[idx],
+              cape: ens.cape[idx],
+              tempC: ens.temperature_2m[idx],
+              elevationM: ens.targetElevation,
+              inversion: state.analysis.sounding.surfaceInversion
+            });
           });
         }
         if (radarMap) {
-          radarMap.updateWeatherField({
-            tempC: ens.temperature_2m[idx],
-            windKmh: ens.wind_speed_10m[idx],
-            windDirDeg: ens.wind_direction_10m[idx],
-            wind850Kmh: ens.wind_speed_850hPa[idx],
-            wind850DirDeg: ens.wind_direction_850hPa?.[idx] ?? (ens.wind_direction_10m[idx] + 22) % 360,
-            wind500Kmh: ens.wind_speed_500hPa?.[idx] ?? ens.wind_speed_850hPa[idx] * 1.6,
-            wind500DirDeg: ens.wind_direction_500hPa?.[idx] ?? (ens.wind_direction_10m[idx] + 42) % 360,
-            precipMm: ens.precipitation[idx],
-            snowDepthCm: sim.netSnowDepthCm ?? 0,
-            snowFraction: sim.snowFraction ?? 0,
-            pressureHpa: ens.surface_pressure[idx],
-            hourOffset: offset
+          safeRun("radarUpdateWeatherField", () => {
+            radarMap.updateWeatherField({
+              tempC: ens.temperature_2m[idx],
+              windKmh: ens.wind_speed_10m[idx],
+              windDirDeg: ens.wind_direction_10m[idx],
+              wind850Kmh: ens.wind_speed_850hPa[idx],
+              wind850DirDeg: ens.wind_direction_850hPa?.[idx] ?? (ens.wind_direction_10m[idx] + 22) % 360,
+              wind500Kmh: ens.wind_speed_500hPa?.[idx] ?? ens.wind_speed_850hPa[idx] * 1.6,
+              wind500DirDeg: ens.wind_direction_500hPa?.[idx] ?? (ens.wind_direction_10m[idx] + 42) % 360,
+              precipMm: ens.precipitation[idx],
+              snowDepthCm: sim.netSnowDepthCm ?? 0,
+              snowFraction: sim.snowFraction ?? 0,
+              pressureHpa: ens.surface_pressure[idx],
+              hourOffset: offset
+            });
+            ui.renderRainViewerBar(radarMap.rvMeta, radarMap.activeRadarFrameIdx, radarMap.activeLayer, offset);
           });
-          ui.renderRainViewerBar(radarMap.rvMeta, radarMap.activeRadarFrameIdx, radarMap.activeLayer, offset);
         }
-        updateSynopticDeltaDisplay(idx, false);
+        safeRun("synopticDelta", () => updateSynopticDeltaDisplay(idx, false));
         const lbl = document.getElementById("timeline-label");
         if (lbl) {
           const sign = offset > 0 ? `+${offset}s` : `${offset}s`;
@@ -23214,84 +23285,90 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       function renderAllSections() {
         if (!state.analysis || !state.bundle) return;
         state.dirtyTabs = { overview: true, radar: true, atmosphere: true, route: true };
-        syncVisualsAtOffset(state.timelineOffset);
-        ui.renderModelsAndVerification(state.analysis, state.bundle);
-        if (whatIf) whatIf.syncFromAnalysis(state.analysis);
+        safeRun("syncVisualsAtOffset", () => syncVisualsAtOffset(state.timelineOffset));
+        safeRun("renderModelsAndVerification", () => ui.renderModelsAndVerification(state.analysis, state.bundle));
+        if (whatIf) safeRun("whatIfSync", () => whatIf.syncFromAnalysis(state.analysis));
         renderActiveTabCanvases();
       }
       function renderActiveTabCanvases() {
         if (!state.analysis) return;
         const tab = state.activeTab;
         if (tab === "overview") {
+          safeRun("renderHeaderMetrics", () => ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset));
           if (state.dirtyTabs.overview) {
-            ui.renderHourlyAndDailyStrips(state.analysis, state.timelineOffset, (off) => {
-              state.timelineOffset = off;
-              const slider = document.getElementById("timeline-slider");
-              if (slider) slider.value = String(off);
-              syncVisualsAtOffset(off);
+            safeRun("hourlyAndDailyStrips", () => {
+              ui.renderHourlyAndDailyStrips(state.analysis, state.timelineOffset, (off) => {
+                state.timelineOffset = off;
+                const slider = document.getElementById("timeline-slider");
+                if (slider) slider.value = String(off);
+                syncVisualsAtOffset(off);
+              });
             });
-            ui.renderAtmosphereGauges(state.analysis, state.bundle);
-            ui.renderSnowAndBriefing(state.analysis);
-            ui.renderSectorTelemetry(state.analysis);
-            ui.renderCelestialDome(state.analysis);
+            safeRun("atmosphereGauges", () => ui.renderAtmosphereGauges(state.analysis, state.bundle));
+            safeRun("snowAndBriefing", () => ui.renderSnowAndBriefing(state.analysis));
+            safeRun("sectorTelemetry", () => ui.renderSectorTelemetry(state.analysis));
+            safeRun("celestialDome", () => ui.renderCelestialDome(state.analysis));
             state.dirtyTabs.overview = false;
           }
-          ui.renderNowcast60m(state.analysis, state.timelineOffset);
-          ui.renderHourlyScrubCanvas(state.analysis, state.timelineOffset, (off) => jumpToTimelineOffset(off));
-          ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
+          safeRun("nowcast60m", () => ui.renderNowcast60m(state.analysis, state.timelineOffset));
+          safeRun("hourlyScrubCanvas", () => ui.renderHourlyScrubCanvas(state.analysis, state.timelineOffset, (off) => jumpToTimelineOffset(off)));
         } else if (tab === "radar") {
           if (state.dirtyTabs.radar) {
-            ui.renderTimelineBookmarks(state.analysis.criticalBookmarks, (off) => jumpToTimelineOffset(off));
+            safeRun("timelineBookmarks", () => ui.renderTimelineBookmarks(state.analysis.criticalBookmarks, (off) => jumpToTimelineOffset(off)));
             state.dirtyTabs.radar = false;
           }
-          if (radarMap) radarMap.resize();
+          if (radarMap) safeRun("radarResize", () => radarMap.resize());
         } else if (tab === "atmosphere") {
           if (state.experienceMode === "standard") {
-            ui.renderStandardAtmosphereCards(state.analysis, state.bundle);
+            safeRun("standardAtmosphereCards", () => ui.renderStandardAtmosphereCards(state.analysis, state.bundle));
           } else {
             ensureExpertBundleLoaded();
             if (state.dirtyTabs.atmosphere) {
-              ui.renderVerticalSounding(state.analysis);
-              ui.renderSnowAndPrecipChart(state.analysis);
-              ui.renderWarRoomChart(state.analysis);
-              ui.renderTempEnsembleChart(state.analysis);
-              ui.renderWindRose(state.analysis);
-              ui.renderPressureHumidityChart(state.analysis);
-              if (state.analog) ui.renderHistoricalAnalog(state.analog);
+              safeRun("verticalSounding", () => ui.renderVerticalSounding(state.analysis));
+              safeRun("snowAndPrecipChart", () => ui.renderSnowAndPrecipChart(state.analysis));
+              safeRun("warRoomChart", () => ui.renderWarRoomChart(state.analysis));
+              safeRun("tempEnsembleChart", () => ui.renderTempEnsembleChart(state.analysis));
+              safeRun("windRose", () => ui.renderWindRose(state.analysis));
+              safeRun("pressureHumidityChart", () => ui.renderPressureHumidityChart(state.analysis));
+              if (state.analog) safeRun("historicalAnalog", () => ui.renderHistoricalAnalog(state.analog));
               state.dirtyTabs.atmosphere = false;
             }
             if (state.dirtyAnalog) {
-              loadAnalogForCurrentLocation();
+              loadAnalogForCurrentLocation().catch((e) => console.warn("[Atmos Isolation] analog:", e));
             }
           }
         } else if (tab === "route") {
           if (state.dirtyTabs.route) {
-            renderSentinelPanel();
+            safeRun("sentinelPanel", () => renderSentinelPanel());
             if (state.matrixRows.length > 0) {
-              ui.renderOperationsMatrix(
-                state.matrixRows,
-                state.location.name,
-                (r) => loadLocation(r.latitude, r.longitude, r.name, r.elevation)
-              );
+              safeRun("opsMatrix", () => {
+                ui.renderOperationsMatrix(
+                  state.matrixRows,
+                  state.location.name,
+                  (r) => loadLocation(r.latitude, r.longitude, r.name, r.elevation)
+                );
+              });
             }
             if (state.routeReport) {
-              ui.renderRouteProfile(state.routeReport, {
-                onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
-                onApplyRecommendedDeparture: (depMs) => {
-                  state.routeDepartureMs = depMs;
-                  const dtInp = document.getElementById("route-departure-input");
-                  if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
-                  runRouteAnalysis(state.routeOrigin, state.routeDest);
-                }
+              safeRun("routeProfile", () => {
+                ui.renderRouteProfile(state.routeReport, {
+                  onSelectAlternative: (altIdx) => runRouteAnalysis(state.routeOrigin, state.routeDest, { routeIndex: altIdx }),
+                  onApplyRecommendedDeparture: (depMs) => {
+                    state.routeDepartureMs = depMs;
+                    const dtInp = document.getElementById("route-departure-input");
+                    if (dtInp) dtInp.value = formatLocalDateTimeInput(depMs);
+                    runRouteAnalysis(state.routeOrigin, state.routeDest);
+                  }
+                });
               });
             }
             state.dirtyTabs.route = false;
           }
           if (state.dirtyMatrix) {
-            refreshOperationsMatrix();
+            refreshOperationsMatrix().catch((e) => console.warn("[Atmos Isolation] matrix:", e));
           }
           if (state.dirtyRoute) {
-            runRouteAnalysis(state.routeOrigin, state.routeDest);
+            runRouteAnalysis(state.routeOrigin, state.routeDest).catch((e) => console.warn("[Atmos Isolation] route:", e));
           }
         }
       }
@@ -23429,8 +23506,15 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         state.location = {
           latitude: lat,
           longitude: lon,
-          name: name || `${lat.toFixed(2)}\xB0K, ${lon.toFixed(2)}\xB0D`
+          name: name || `${Number(lat).toFixed(2)}\xB0K, ${Number(lon).toFixed(2)}\xB0D`
         };
+        const heroTitleEl = document.getElementById("hero-location-title");
+        if (heroTitleEl) heroTitleEl.textContent = state.location.name;
+        const heroCoordsEl = document.getElementById("hero-coords");
+        if (heroCoordsEl) {
+          const elevLbl = Number.isFinite(Number(elevationHint)) ? `${Math.round(Number(elevationHint))} m` : "-- m";
+          heroCoordsEl.textContent = `${Number(lat).toFixed(3)}\xB0K, ${Number(lon).toFixed(3)}\xB0D \u2022 Rak\u0131m: ${elevLbl}`;
+        }
         setAppState({
           lat,
           lon,
@@ -23445,7 +23529,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           btn.classList.toggle("active", btn.dataset.name === state.location.name);
         });
         if (radarMap) {
-          radarMap.setCenter(lat, lon, state.location.name);
+          safeRun("radarSetCenter", () => radarMap.setCenter(lat, lon, state.location.name));
         }
         const bundle = await fetchMultiModelWeather(lat, lon, {
           elevationHint,
@@ -23455,7 +23539,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             state.bundle = freshBundle;
             state.analysis = runAIForecastAnalysis(freshBundle, state.location.name, state.customElevation);
             renderAllSections();
-            syncAndroidHomeWidget();
+            safeRun("syncAndroidHomeWidget", syncAndroidHomeWidget);
           }
         });
         state.bundle = bundle;
@@ -23463,35 +23547,36 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           lat,
           lon,
           cityName: state.location.name,
-          elevation: Math.round(bundle.elevation)
+          elevation: Math.round(Number(bundle.elevation) || 0)
         });
         state.analysis = runAIForecastAnalysis(bundle, state.location.name, null);
         state.timelineOffset = 0;
         state.dirtyAnalog = true;
         state.dirtyMatrix = true;
         state.metarObs = null;
-        ui.setMetarObservation(null);
+        safeRun("clearMetarStrip", () => ui.setMetarObservation(null));
         const slider = document.getElementById("timeline-slider");
         if (slider) slider.value = "0";
-        if (elevInput) elevInput.placeholder = `Rak\u0131m (${Math.round(bundle.elevation)}m)`;
+        if (elevInput) elevInput.placeholder = `Rak\u0131m (${Math.round(Number(bundle.elevation) || 0)}m)`;
         renderAllSections();
-        tryConfirmBootSuccess();
-        syncAndroidHomeWidget();
+        safeRun("confirmBootSuccess", tryConfirmBootSuccess);
+        safeRun("syncAndroidHomeWidget", syncAndroidHomeWidget);
         fetchNearestMetar(lat, lon, bundle.elevation).then((metar) => {
           if (!metar || state.location.latitude !== lat || state.location.longitude !== lon) return;
-          state.metarObs = metar;
-          ui.setMetarObservation(metar);
-          ui.renderMetarStrip(metar, state.analysis?.curSnap?.temperature_2m, state.analysis?.ensemble?.targetElevation);
-        }).catch(() => {
-        });
+          safeRun("metarUpdate", () => {
+            state.metarObs = metar;
+            ui.setMetarObservation(metar);
+            ui.renderMetarStrip(metar, state.analysis?.curSnap?.temperature_2m, state.analysis?.ensemble?.targetElevation);
+          });
+        }).catch((err2) => console.warn("[Atmos Isolation] METAR skipped:", err2?.message));
         if (state.prevLocationSnap) {
-          updateSynopticDeltaDisplay(state.analysis.nowIdx, true);
+          safeRun("synopticLocationDelta", () => updateSynopticDeltaDisplay(state.analysis.nowIdx, true));
         }
         if (state.activeTab === "route") {
-          refreshOperationsMatrix();
+          refreshOperationsMatrix().catch((e) => console.warn("[Atmos Isolation] matrix:", e?.message));
         }
         if (state.activeTab === "atmosphere" && state.experienceMode === "expert") {
-          loadAnalogForCurrentLocation();
+          loadAnalogForCurrentLocation().catch((e) => console.warn("[Atmos Isolation] analog:", e?.message));
         }
         return bundle;
       }
@@ -23689,11 +23774,15 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             const avgPress = pressList.length > 0 ? pressList.reduce((a, b) => a + b, 0) / pressList.length : null;
             let metarTag = "";
             if (state.metarObs?.isMetar && !state.metarObs.incompatible && Number.isFinite(Number(state.metarObs.tempC))) {
-              const modT = Number(state.analysis?.curSnap?.temperature_2m);
-              const modP = Number(state.analysis?.curSnap?.pressure_msl);
-              const dT = Number.isFinite(modT) ? (modT - state.metarObs.tempC).toFixed(1) : "--";
-              const dP = Number.isFinite(modP) && Number.isFinite(Number(state.metarObs.altimHpa)) ? `${(modP - state.metarObs.altimHpa).toFixed(1)} hPa` : "-- hPa";
-              metarTag = ` \u2022 ${state.metarObs.stationId} (${dT}\xB0C / ${dP})`;
+              const rawT = Number(state.analysis?.curSnap?.temperature_2m);
+              const rawMsl = Number(state.analysis?.curSnap?.pressure_msl);
+              const rawSurf = Number(state.analysis?.curSnap?.surface_pressure);
+              const modP = Number.isFinite(rawMsl) ? rawMsl : Number.isFinite(rawSurf) ? rawSurf : null;
+              const dTVal = Number.isFinite(rawT) ? rawT - Number(state.metarObs.tempC) : null;
+              const dT = dTVal !== null ? `${dTVal >= 0 ? "+" : ""}${dTVal.toFixed(1)}\xB0C` : "--\xB0C";
+              const rawAlt = Number(state.metarObs.altimHpa);
+              const dP = modP !== null && Number.isFinite(rawAlt) ? `${modP - rawAlt >= 0 ? "+" : ""}${(modP - rawAlt).toFixed(1)} hPa` : "-- hPa";
+              metarTag = ` \u2022 ${state.metarObs.stationId} (${dT} / ${dP})`;
             }
             if (Number.isFinite(maeT)) {
               const pStr = avgPress !== null ? `${avgPress.toFixed(2)} hPa` : "-- hPa";
@@ -24165,73 +24254,15 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         });
       }
       async function boot() {
-        atmosphere = new AtmosphereRenderer(
-          document.getElementById("atmosphere-canvas"),
-          document.getElementById("atmosphere-webgl-canvas")
-        );
-        atmosphere.start();
-        const hoverHud = document.getElementById("map-hover-hud");
-        radarMap = new WindyRadarMap(document.getElementById("windy-map-canvas"), {
-          onSelectLocation: (lat, lon) => loadLocation(lat, lon),
-          onInspectPoint: (spot) => {
-            if (spot) pushModalHistory("map-point-card");
-            ui.renderMapPointCard(spot, {
-              onClose: () => {
-                radarMap.inspectedPoint = null;
-              },
-              onMakeStation: (pt) => {
-                ui.renderMapPointCard(null);
-                loadLocation(pt.lat, pt.lon, null, pt.elevationM);
-              }
-            });
-          },
-          onRainViewerReady: (meta, frameIdx) => {
-            ui.renderRainViewerBar(meta, frameIdx, radarMap?.activeLayer || "radar", state.timelineOffset);
-          },
-          onGridStatus: (grid) => {
-            const srcEl = document.getElementById("data-source-pill");
-            if (srcEl && (grid?.sourceMode === "rate-limited-cache" || grid?.sourceMode === "stale-cache")) {
-              const tsStr = grid.cacheTimestamp ? new Date(grid.cacheTimestamp).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "";
-              srcEl.textContent = tsStr ? `Radar 429 \u2014 \xD6nbellek (${tsStr})` : "Radar \u2014 \xD6nbellek Verisi";
-              srcEl.className = "status-pill pill-fallback";
-            }
-          },
-          onRoutePointsReady: (start, end) => {
-            const btn = document.getElementById("map-route-mode-btn");
-            radarMap.setRouteMode(false);
-            if (btn) {
-              btn.classList.remove("active");
-              btn.textContent = "\u{1F4CD} Rota \xC7iz";
-            }
-            state.routeContext = null;
-            state.routeIndex = 0;
-            runRouteAnalysis(start, end);
-            switchTab("route");
-          },
-          onHoverTelemetry: (info) => {
-            if (!hoverHud) return;
-            if (!info) {
-              hoverHud.style.display = "none";
-              return;
-            }
-            hoverHud.style.display = "block";
-            hoverHud.innerHTML = `<b>${info.lat.toFixed(2)}\xB0K, ${info.lon.toFixed(2)}\xB0D</b> \u2022 ${ui.fmtTemp(info.tempC)} \u2022 \u{1F4A8} ${ui.fmtSpeed(info.speedKmh)} (${info.dirDeg}\xB0) \u2022 \u{1F4A7} ${ui.fmtPrecip(info.precipMm)} \u2022 ${Math.round(info.pressureHpa)} hPa`;
-          }
-        });
-        updateMapLegend(radarMap.activeLayer);
-        if (state.activeTab === "radar") {
-          radarMap.setTabActive(true);
+        let hydrated = getAppState();
+        try {
+          hydrated = await Promise.race([
+            hydrateAppStateFromIdb(),
+            new Promise((resolve2) => setTimeout(() => resolve2(getAppState()), 1500))
+          ]);
+        } catch (err2) {
+          console.warn("[Boot] State hydration fallback:", err2?.message);
         }
-        whatIf = new WhatIfSimulator(document.getElementById("whatif-container"), {
-          formatTemp: (c) => ui.fmtTemp(c),
-          formatSpeed: (k) => ui.fmtSpeed(k),
-          formatDepth: (cm) => ui.fmtDepth(cm),
-          onStateChange: (modified) => {
-            state.whatIfModified = Boolean(modified);
-            updateSimulationBanner();
-          }
-        });
-        const hydrated = await hydrateAppStateFromIdb();
         state.location = {
           latitude: hydrated.lat,
           longitude: hydrated.lon,
@@ -24239,18 +24270,100 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           elevation: hydrated.elevation
         };
         state.experienceMode = hydrated.experienceMode;
+        safeRun("initHeroTitle", () => {
+          const titleEl = document.getElementById("hero-location-title");
+          if (titleEl) titleEl.textContent = state.location.name;
+          const coordsEl = document.getElementById("hero-coords");
+          if (coordsEl) {
+            coordsEl.textContent = `${Number(state.location.latitude).toFixed(3)}\xB0K, ${Number(state.location.longitude).toFixed(3)}\xB0D \u2022 Rak\u0131m: ${Math.round(Number(state.location.elevation) || 0)} m`;
+          }
+        });
+        safeRun("initAtmosphere", () => {
+          atmosphere = new AtmosphereRenderer(
+            document.getElementById("atmosphere-canvas"),
+            document.getElementById("atmosphere-webgl-canvas")
+          );
+          atmosphere.start();
+        });
+        const hoverHud = document.getElementById("map-hover-hud");
+        safeRun("initRadarMap", () => {
+          radarMap = new WindyRadarMap(document.getElementById("windy-map-canvas"), {
+            onSelectLocation: (lat, lon) => loadLocation(lat, lon),
+            onInspectPoint: (spot) => {
+              if (spot) pushModalHistory("map-point-card");
+              ui.renderMapPointCard(spot, {
+                onClose: () => {
+                  radarMap.inspectedPoint = null;
+                },
+                onMakeStation: (pt) => {
+                  ui.renderMapPointCard(null);
+                  loadLocation(pt.lat, pt.lon, null, pt.elevationM);
+                }
+              });
+            },
+            onRainViewerReady: (meta, frameIdx) => {
+              ui.renderRainViewerBar(meta, frameIdx, radarMap?.activeLayer || "radar", state.timelineOffset);
+            },
+            onGridStatus: (grid) => {
+              const srcEl = document.getElementById("data-source-pill");
+              if (srcEl && (grid?.sourceMode === "rate-limited-cache" || grid?.sourceMode === "stale-cache")) {
+                const tsStr = grid.cacheTimestamp ? new Date(grid.cacheTimestamp).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "";
+                srcEl.textContent = tsStr ? `Radar 429 \u2014 \xD6nbellek (${tsStr})` : "Radar \u2014 \xD6nbellek Verisi";
+                srcEl.className = "status-pill pill-fallback";
+              }
+            },
+            onRoutePointsReady: (start, end) => {
+              const btn = document.getElementById("map-route-mode-btn");
+              radarMap.setRouteMode(false);
+              if (btn) {
+                btn.classList.remove("active");
+                btn.textContent = "\u{1F4CD} Rota \xC7iz";
+              }
+              state.routeContext = null;
+              state.routeIndex = 0;
+              runRouteAnalysis(start, end);
+              switchTab("route");
+            },
+            onHoverTelemetry: (info) => {
+              if (!hoverHud) return;
+              if (!info) {
+                hoverHud.style.display = "none";
+                return;
+              }
+              hoverHud.style.display = "block";
+              hoverHud.innerHTML = `<b>${info.lat.toFixed(2)}\xB0K, ${info.lon.toFixed(2)}\xB0D</b> \u2022 ${ui.fmtTemp(info.tempC)} \u2022 \u{1F4A8} ${ui.fmtSpeed(info.speedKmh)} (${info.dirDeg}\xB0) \u2022 \u{1F4A7} ${ui.fmtPrecip(info.precipMm)} \u2022 ${Math.round(info.pressureHpa)} hPa`;
+            }
+          });
+          updateMapLegend(radarMap.activeLayer);
+          if (state.activeTab === "radar") {
+            radarMap.setTabActive(true);
+          }
+        });
+        safeRun("initWhatIf", () => {
+          whatIf = new WhatIfSimulator(document.getElementById("whatif-container"), {
+            formatTemp: (c) => ui.fmtTemp(c),
+            formatSpeed: (k) => ui.fmtSpeed(k),
+            formatDepth: (cm) => ui.fmtDepth(cm),
+            onStateChange: (modified) => {
+              state.whatIfModified = Boolean(modified);
+              updateSimulationBanner();
+            }
+          });
+        });
         ui.setUnitSystem(hydrated.unitSystem === "F" ? "imperial" : "metric");
         document.querySelectorAll(".mode-switch-btn").forEach((b) => {
           b.classList.toggle("active", b.dataset.mode === state.experienceMode);
         });
         ui.setExperienceMode(state.experienceMode);
-        setupUIEvents();
-        registerAndroidBackButton(closeTopOverlayFromBack);
-        initBarometerSensor((sensorPayload) => {
-          ui.setSensorPressure(sensorPayload);
-          if (state.analysis && state.bundle) {
-            ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset);
-          }
+        safeRun("setupUIEvents", setupUIEvents);
+        safeRun("registerBackButton", () => registerAndroidBackButton(closeTopOverlayFromBack));
+        safeRun("initBarometer", () => {
+          initBarometerSensor((sensorPayload) => {
+            ui.setSensorPressure(sensorPayload);
+            if (state.analysis && state.bundle) {
+              safeRun("sensorHeaderUpdate", () => ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset));
+            }
+          });
         });
         const splashFailsafe = setTimeout(() => hideLaunchSplashWhenReady(false), 1800);
         try {
@@ -24262,8 +24375,9 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           );
           clearTimeout(splashFailsafe);
           hideLaunchSplashWhenReady(Boolean(initialBundle?.fromCache));
-          tryConfirmBootSuccess();
-        } catch {
+          safeRun("confirmBootSuccess", tryConfirmBootSuccess);
+        } catch (err2) {
+          console.warn("[Boot] Primary loadLocation recovered with fallback:", err2?.message);
           clearTimeout(splashFailsafe);
           hideLaunchSplashWhenReady(false);
         }
