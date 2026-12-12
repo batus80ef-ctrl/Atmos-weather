@@ -12,6 +12,14 @@
 #   public *;
 #}
 
+# Keep WebView @JavascriptInterface bridges, Gemini Atmos native classes, WorkManager workers, and AppWidget providers under R8
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.batu.geminiatmos.** { *; }
+-keep class * extends androidx.work.Worker { *; }
+-keep class * extends android.appwidget.AppWidgetProvider { *; }
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable

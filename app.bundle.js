@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T11:13:38.276Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T11:36:50.672Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;

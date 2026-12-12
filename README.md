@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/batus80ef-ctrl/Atmos-weather/releases/latest/download/app-debug.apk">
-    <strong>📲 Android APK İndir (Son Sürüm)</strong>
+  <a href="https://github.com/batus80ef-ctrl/Atmos-weather/releases/latest/download/GeminiAtmos-release.apk">
+    <strong>📲 Android APK İndir (Son Sürüm — R8 Üretim)</strong>
   </a>
   &nbsp;•&nbsp;
   <a href="https://github.com/batus80ef-ctrl/Atmos-weather/releases/latest">Son Sürüm Notları &amp; OTA</a>
@@ -18,8 +18,15 @@
   <img src="https://img.shields.io/badge/Platform-Android%20%7C%20Web-0ea5e9?style=flat-square" alt="Platform Android Web" />
   <img src="https://img.shields.io/github/actions/workflow/status/batus80ef-ctrl/Atmos-weather/build-apk.yml?branch=main&style=flat-square&label=APK%20%26%20OTA%20Build" alt="CI Status" />
   <img src="https://img.shields.io/badge/UI-Liquid%20Glass-38bdf8?style=flat-square" alt="Liquid Glass UI" />
+  <img src="https://img.shields.io/badge/Build-R8%20Release-8b5cf6?style=flat-square" alt="R8 Release" />
   <img src="https://img.shields.io/badge/OTA-SHA--256%20Verified-10b981?style=flat-square" alt="SHA-256 Verified OTA" />
 </p>
+
+### 📱 Ekran Görüntüleri (390×844 Mobil Görünüm)
+
+| Genel Bakış (`Standart` / Hero) | Canlı Radar &amp; Rüzgar Akışı | Atmosfer &amp; `Skew-T Log-P` |
+| :---: | :---: | :---: |
+| <img src="./docs/screenshots/overview.png" alt="Gemini Atmos Genel Bakış" width="240" /> | <img src="./docs/screenshots/radar.png" alt="Gemini Atmos Canlı Radar" width="240" /> | <img src="./docs/screenshots/atmosphere.png" alt="Gemini Atmos Skew-T Sounding" width="240" /> |
 
 ---
 
@@ -41,7 +48,7 @@
 
 ### 📲 Android Kurulum Adımları
 
-1. **[Android APK İndir (Son Sürüm)](https://github.com/batus80ef-ctrl/Atmos-weather/releases/latest/download/app-debug.apk)** bağlantısına dokunarak güncel `.apk` dosyasını cihazınıza indirin.
+1. **[Android APK İndir (GeminiAtmos-release.apk)](https://github.com/batus80ef-ctrl/Atmos-weather/releases/latest/download/GeminiAtmos-release.apk)** bağlantısına dokunarak R8 üretim `.apk` dosyasını cihazınıza indirin.
 2. İndirilen APK dosyasını açıp yükleyin *(aynı kalıcı imza sertifikası kullanıldığı için mevcut uygulamayı silmeden doğrudan **Güncelle** diyerek üzerine kurabilirsiniz)*.
 3. İlk açılışta **Konum** *(GPS & yerel tahmin)* ve **Bildirim** *(arka plan buzlanma/fırtına uyarıları)* izinlerini onaylayın.
 4. Sonraki arayüz ve fizik motoru güncellemeleri uygulama içinden **SHA-256 doğrulamalı canlı OTA** ile APK indirmeden otomatik uygulanır.

@@ -49,14 +49,16 @@ jobs:
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/atmos-release.keystore
 
-      - name: Build Debug APK
+      - name: Build Release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x android/gradlew
-          (cd android && ./gradlew assembleDebug --stacktrace)
+          (cd android && ./gradlew assembleRelease --stacktrace)
+          cp android/app/build/outputs/apk/release/app-release.apk GeminiAtmos-release.apk
+          cp GeminiAtmos-release.apk app-debug.apk
 
       - name: Package OTA Web Bundle
         run: |
@@ -83,16 +85,16 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GeminiAtmos-Debug-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: GeminiAtmos-Release-APK
+          path: GeminiAtmos-release.apk
 
       - name: Publish OTA Bundle & APK to Latest Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if ! gh release view latest >/dev/null 2>&1; then
-            gh release create latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "OTA Release"
+            gh release create latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "Otomatik R8 üretim Android APK (GeminiAtmos-release.apk) ve canlı OTA web paketi (Build #${{ github.run_number }})."
           else
-            gh release edit latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "Otomatik Android Debug APK ve canlı OTA web paketi (Build #${{ github.run_number }})."
+            gh release edit latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "Otomatik R8 üretim Android APK (GeminiAtmos-release.apk) ve canlı OTA web paketi (Build #${{ github.run_number }})."
           fi
-          gh release upload latest ota-dist.zip ota-update.json android/app/build/outputs/apk/debug/app-debug.apk --clobber
+          gh release upload latest ota-dist.zip ota-update.json GeminiAtmos-release.apk app-debug.apk --clobber
