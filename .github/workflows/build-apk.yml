@@ -43,7 +43,17 @@ jobs:
           npm run build
           npx cap sync android
 
+      - name: Decode Release Keystore from Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/atmos-release.keystore
+
       - name: Build Debug APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x android/gradlew
           (cd android && ./gradlew assembleDebug --stacktrace)
@@ -58,8 +68,17 @@ jobs:
             "notes": "Gemini Atmos Operational Release v1.0.${{ github.run_number }} (Build #${{ github.run_number }})"
           }
           EOF
-          cp dist/ota-update.json ./ota-update.json
-          cd dist && zip -r ../ota-dist.zip .
+          (cd dist && zip -r ../ota-dist.zip .)
+          OTA_SHA256=$(sha256sum ota-dist.zip | awk '{print $1}')
+          cat <<EOF > ota-update.json
+          {
+            "version": "1.0.${{ github.run_number }}",
+            "buildNumber": ${{ github.run_number }},
+            "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "sha256": "$OTA_SHA256",
+            "notes": "Gemini Atmos Operational Release v1.0.${{ github.run_number }} (Build #${{ github.run_number }})"
+          }
+          EOF
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

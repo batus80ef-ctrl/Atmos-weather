@@ -30,8 +30,16 @@ import {
   hideNativeSplash,
   updateNativeWidget,
   syncNativeLocation,
-  getNativeApkVersionInfo
+  getNativeApkVersionInfo,
+  confirmNativeBootSuccess,
+  isIgnoringBatteryOptimizations,
+  requestBatteryOptimizationExemption
 } from './services/nativeBridge.js';
+import {
+  getAppState,
+  setAppState,
+  hydrateAppStateFromIdb
+} from './services/appState.js';
 import {
   checkForOTAUpdate,
   applyOTAUpdate,
@@ -60,8 +68,14 @@ function loadInitialSavedCities() {
   }));
 }
 
+const initialUnifiedState = getAppState();
 const state = {
-  location: { ...PRESET_LOCATIONS[0] },
+  location: {
+    latitude: initialUnifiedState.lat,
+    longitude: initialUnifiedState.lon,
+    name: initialUnifiedState.cityName,
+    elevation: initialUnifiedState.elevation
+  },
   customElevation: null,
   bundle: null,
   analysis: null,
@@ -87,10 +101,20 @@ const state = {
   dirtyAnalog: true,
   dirtyMatrix: true,
   dirtyRoute: true,
-  experienceMode: 'standard',
+  experienceMode: initialUnifiedState.experienceMode || 'standard',
   metarObs: null,
-  loadingExpert: false
+  loadingExpert: false,
+  bootConfirmed: false
 };
+
+function tryConfirmBootSuccess() {
+  if (state.bootConfirmed) return;
+  const heroTemp = document.getElementById('hero-temp')?.textContent?.trim() || '';
+  if (heroTemp && !heroTemp.includes('--')) {
+    state.bootConfirmed = true;
+    confirmNativeBootSuccess();
+  }
+}
 
 function hideLaunchSplashWhenReady(fromCache = false) {
   const splash = document.getElementById('atmos-launch-splash');
@@ -585,6 +609,12 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
     longitude: lon,
     name: name || `${lat.toFixed(2)}°K, ${lon.toFixed(2)}°D`
   };
+  setAppState({
+    lat,
+    lon,
+    cityName: state.location.name,
+    elevation: Number.isFinite(Number(elevationHint)) ? Number(elevationHint) : state.location.elevation
+  });
   syncNativeLocation(lat, lon, state.location.name);
   state.customElevation = null;
   const elevInput = document.getElementById('custom-elevation-input');
@@ -610,6 +640,12 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
     }
   });
   state.bundle = bundle;
+  setAppState({
+    lat,
+    lon,
+    cityName: state.location.name,
+    elevation: Math.round(bundle.elevation)
+  });
   state.analysis = runAIForecastAnalysis(bundle, state.location.name, null);
   state.timelineOffset = 0;
   state.dirtyAnalog = true;
@@ -622,10 +658,11 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
   if (elevInput) elevInput.placeholder = `Rakım (${Math.round(bundle.elevation)}m)`;
 
   renderAllSections();
+  tryConfirmBootSuccess();
   syncAndroidHomeWidget();
 
-  // Non-blocking nearest METAR station observation + model comparison (with distance & elevation delta)
-  fetchNearestMetar(lat, lon)
+  // Non-blocking nearest METAR station observation + topographic 65km / 450m guard
+  fetchNearestMetar(lat, lon, bundle.elevation)
     .then((metar) => {
       if (!metar || state.location.latitude !== lat || state.location.longitude !== lon) return;
       state.metarObs = metar;
@@ -686,6 +723,7 @@ function setupUIEvents() {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.mode === 'expert' ? 'expert' : 'standard';
       state.experienceMode = mode;
+      setAppState({ experienceMode: mode });
       document.querySelectorAll('.mode-switch-btn').forEach((b) => {
         b.classList.toggle('active', b.dataset.mode === mode);
       });
@@ -761,6 +799,25 @@ function setupUIEvents() {
   // ⚙️ Araçlar & Ayarlar Popover + What-If Lab Trigger
   const toolsMenuBtn = document.getElementById('tools-menu-btn');
   const toolsPopover = document.getElementById('tools-popover');
+  const batteryOptBtn = document.getElementById('battery-opt-btn');
+  function updateBatteryOptBtn() {
+    if (!batteryOptBtn) return;
+    const ignoring = isIgnoringBatteryOptimizations();
+    if (ignoring === true) {
+      batteryOptBtn.textContent = '🔋 Pil Optimizasyonu: Muaf ✓';
+    } else if (ignoring === false) {
+      batteryOptBtn.textContent = '🔋 Arka Plan Pil İzni Al';
+    } else {
+      batteryOptBtn.textContent = '🔋 Pil Optimizasyonu (Web)';
+    }
+  }
+  updateBatteryOptBtn();
+  batteryOptBtn?.addEventListener('click', () => {
+    requestBatteryOptimizationExemption();
+    setTimeout(updateBatteryOptBtn, 1200);
+    toolsPopover?.classList.remove('open');
+  });
+
   if (toolsMenuBtn && toolsPopover) {
     toolsMenuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -768,6 +825,7 @@ function setupUIEvents() {
       toolsPopover.classList.toggle('open');
       if (willOpen) {
         updateToolsVersionBadge();
+        updateBatteryOptBtn();
         pushModalHistory('tools-popover');
       }
     });
@@ -1081,9 +1139,13 @@ function setupUIEvents() {
   // Unit toggle inside ⚙️ tools popover
   const unitBtn = document.getElementById('unit-toggle-btn');
   if (unitBtn) {
+    unitBtn.textContent = ui.unitSystem === 'imperial'
+      ? '🌡️ Birim Seçimi: °C / °F (°F)'
+      : '🌡️ Birim Seçimi: °C / °F (°C)';
     unitBtn.addEventListener('click', () => {
       const next = ui.unitSystem === 'metric' ? 'imperial' : 'metric';
       ui.setUnitSystem(next);
+      setAppState({ unitSystem: next === 'imperial' ? 'F' : 'C' });
       unitBtn.textContent = next === 'metric' ? '🌡️ Birim Seçimi: °C / °F (°C)' : '🌡️ Birim Seçimi: °C / °F (°F)';
       renderAllSections();
       syncAndroidHomeWidget();
@@ -1383,6 +1445,19 @@ async function boot() {
     }
   });
 
+  const hydrated = await hydrateAppStateFromIdb();
+  state.location = {
+    latitude: hydrated.lat,
+    longitude: hydrated.lon,
+    name: hydrated.cityName,
+    elevation: hydrated.elevation
+  };
+  state.experienceMode = hydrated.experienceMode;
+  ui.setUnitSystem(hydrated.unitSystem === 'F' ? 'imperial' : 'metric');
+  document.querySelectorAll('.mode-switch-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.mode === state.experienceMode);
+  });
+
   ui.setExperienceMode(state.experienceMode);
   setupUIEvents();
   registerAndroidBackButton(closeTopOverlayFromBack);
@@ -1398,13 +1473,14 @@ async function boot() {
   const splashFailsafe = setTimeout(() => hideLaunchSplashWhenReady(false), 1800);
   try {
     const initialBundle = await loadLocation(
-      PRESET_LOCATIONS[0].latitude,
-      PRESET_LOCATIONS[0].longitude,
-      PRESET_LOCATIONS[0].name,
-      PRESET_LOCATIONS[0].elevation
+      state.location.latitude,
+      state.location.longitude,
+      state.location.name,
+      state.location.elevation
     );
     clearTimeout(splashFailsafe);
     hideLaunchSplashWhenReady(Boolean(initialBundle?.fromCache));
+    tryConfirmBootSuccess();
   } catch {
     clearTimeout(splashFailsafe);
     hideLaunchSplashWhenReady(false);

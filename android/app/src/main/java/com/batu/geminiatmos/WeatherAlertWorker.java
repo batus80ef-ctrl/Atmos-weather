@@ -12,6 +12,11 @@ import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import androidx.work.Constraints;
+import androidx.work.ExistingPeriodicWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.PeriodicWorkRequest;
+import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 import java.io.BufferedReader;
@@ -22,12 +27,33 @@ import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class WeatherAlertWorker extends Worker {
 
     private static final String CHANNEL_ID = "atmos_critical_alerts";
+    private static final long DEDUP_COOLDOWN_MS = 6L * 3600L * 1000L;
+
+    public static void schedulePeriodicAlerts(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Constraints constraints = new Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build();
+            PeriodicWorkRequest workReq = new PeriodicWorkRequest.Builder(WeatherAlertWorker.class, 60, TimeUnit.MINUTES)
+                    .setConstraints(constraints)
+                    .build();
+            WorkManager.getInstance(ctx.getApplicationContext()).enqueueUniquePeriodicWork(
+                    "atmos_bg_weather_alert",
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    workReq
+            );
+        } catch (Exception ignored) {
+            // Avoid crashes on restricted manufacturer ROMs
+        }
+    }
 
     public WeatherAlertWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -129,10 +155,11 @@ public class WeatherAlertWorker extends Worker {
             }
 
             if (alertKey != null) {
-                long lastTs = prefs.getLong("last_alert_ts_" + alertKey, 0L);
+                String dedupKey = "last_alert_ts_" + alertKey + "_" + city.toLowerCase(Locale.US);
+                long lastTs = prefs.getLong(dedupKey, 0L);
                 long now = System.currentTimeMillis();
-                if (now - lastTs > 3L * 3600L * 1000L) {
-                    prefs.edit().putLong("last_alert_ts_" + alertKey, now).apply();
+                if (now - lastTs > DEDUP_COOLDOWN_MS) {
+                    prefs.edit().putLong(dedupKey, now).apply();
                     sendNotification(ctx, alertTitle, alertBody);
                 }
             }

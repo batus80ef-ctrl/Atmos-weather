@@ -118,15 +118,22 @@ export function initBarometerSensor(onReading) {
   const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
 
   // Prefer native Android SensorManager bridge when available
-  if (bridge && typeof bridge.hasPressureSensor === 'function') {
+  if (bridge && (typeof bridge.hasBarometer === 'function' || typeof bridge.hasPressureSensor === 'function')) {
     let hasHw = false;
     try {
-      hasHw = Boolean(bridge.hasPressureSensor());
+      hasHw = Boolean(typeof bridge.hasBarometer === 'function' ? bridge.hasBarometer() : bridge.hasPressureSensor());
     } catch {
       hasHw = false;
     }
 
-    if (hasHw && typeof bridge.getPressureHpa === 'function') {
+    if (!hasHw) {
+      if (typeof onReading === 'function') {
+        onReading({ pressureHpa: null, hasSensor: false, source: 'none' });
+      }
+      return null;
+    }
+
+    if (typeof bridge.getPressureHpa === 'function') {
       const pollNative = () => {
         try {
           const p = Number(bridge.getPressureHpa());
@@ -144,7 +151,12 @@ export function initBarometerSensor(onReading) {
   }
 
   // Fallback to W3C Generic Sensor API on Chromium desktops/web
-  if (typeof window === 'undefined' || !('Barometer' in window)) return null;
+  if (typeof window === 'undefined' || !('Barometer' in window)) {
+    if (typeof onReading === 'function') {
+      onReading({ pressureHpa: null, hasSensor: false, source: 'none' });
+    }
+    return null;
+  }
   try {
     const sensor = new window.Barometer({ frequency: 1 });
     sensor.addEventListener('reading', () => {
@@ -211,6 +223,56 @@ export function getNativeApkVersionInfo() {
     // Fallback below
   }
   return { isNative: isNativeAndroid(), versionName: null, versionCode: null };
+}
+
+export function confirmNativeBootSuccess() {
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.confirmBootSuccess === 'function') {
+      bridge.confirmBootSuccess();
+      return true;
+    }
+  } catch {
+    // Ignore outside Android WebView
+  }
+  return false;
+}
+
+export function markNativeOtaPending() {
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.markOtaPending === 'function') {
+      bridge.markOtaPending();
+      return true;
+    }
+  } catch {
+    // Ignore outside Android WebView
+  }
+  return false;
+}
+
+export function isIgnoringBatteryOptimizations() {
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.isIgnoringBatteryOptimizations === 'function') {
+      return Boolean(bridge.isIgnoringBatteryOptimizations());
+    }
+  } catch {
+    // Web preview fallback
+  }
+  return null;
+}
+
+export function requestBatteryOptimizationExemption() {
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.requestBatteryOptimizationExemption === 'function') {
+      return Boolean(bridge.requestBatteryOptimizationExemption());
+    }
+  } catch {
+    // Web preview fallback
+  }
+  return false;
 }
 
 export async function hideNativeSplash(fadeOutDuration = 350) {

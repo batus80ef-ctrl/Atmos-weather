@@ -14,6 +14,8 @@
   --accent-emerald: #34d399;
   --radius-glass: 24px;
   --radius-pill: 999px;
+  --safe-top: env(safe-area-inset-top, 12px);
+  --header-h: 112px;
 }
 
 /* Cold-start Launch Splash Overlay */
@@ -165,8 +167,30 @@ html, body {
 }
 
 .sim-active-banner.hidden,
-.ota-update-banner.hidden {
+.ota-update-banner.hidden,
+.offline-cache-banner.hidden {
   display: none;
+}
+
+.offline-cache-banner {
+  position: sticky;
+  top: calc(var(--safe-top) + 4px);
+  z-index: 94;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 14px;
+  border-radius: 14px;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.metar-strip.metar-incompatible .metar-dot {
+  background: #fbbf24;
+  box-shadow: 0 0 8px #fbbf24;
 }
 
 .ota-update-banner {
@@ -252,7 +276,7 @@ html, body {
 /* Floating Slim 2-Row Top Bar (sole backdrop-filter: blur(8px) surface for 60fps scroll) */
 .floating-topbar {
   position: sticky;
-  top: calc(env(safe-area-inset-top, 12px) + 4px);
+  top: calc(var(--safe-top) + 4px);
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -1916,6 +1940,11 @@ html, body {
 }
 
 @media (max-width: 768px) {
+  :root {
+    --safe-top: env(safe-area-inset-top, 24px);
+    --header-h: 108px;
+  }
+
   html, body {
     overflow-x: hidden;
     max-width: 100%;
@@ -1935,7 +1964,7 @@ html, body {
   }
 
   .app-shell {
-    padding: calc(env(safe-area-inset-top, 24px) + 10px) 12px 42px;
+    padding: calc(var(--safe-top) + 10px) 12px 42px;
     gap: 12px;
   }
 

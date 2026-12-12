@@ -5,4 +5,5 @@ android/app/build/
 android/.gradle/
 .DS_Store
 *.zip
-!android/app/atmos-release.keystore
+*.keystore
+*.jks

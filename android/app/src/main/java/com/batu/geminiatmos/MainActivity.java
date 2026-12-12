@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -11,18 +12,16 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.work.Constraints;
-import androidx.work.ExistingPeriodicWorkPolicy;
-import androidx.work.NetworkType;
-import androidx.work.PeriodicWorkRequest;
-import androidx.work.WorkManager;
 import com.getcapacitor.BridgeActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -31,7 +30,6 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity implements SensorEventListener {
@@ -50,6 +48,11 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
 
         @JavascriptInterface
         public boolean hasPressureSensor() {
+            return hasPressureSensor;
+        }
+
+        @JavascriptInterface
+        public boolean hasBarometer() {
             return hasPressureSensor;
         }
 
@@ -82,6 +85,99 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
+        public void syncAppState(String jsonStr) {
+            if (jsonStr == null || jsonStr.trim().isEmpty()) return;
+            try {
+                JSONObject obj = new JSONObject(jsonStr);
+                double lat = obj.optDouble("lat", Double.NaN);
+                double lon = obj.optDouble("lon", Double.NaN);
+                String city = obj.optString("cityName", "");
+                int elev = obj.optInt("elevation", Integer.MIN_VALUE);
+                String unit = obj.optString("unitSystem", "C");
+                String mode = obj.optString("experienceMode", "standard");
+
+                SharedPreferences prefs = appCtx.getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences.Editor editor = prefs.edit();
+                if (Double.isFinite(lat) && Double.isFinite(lon)) {
+                    editor.putLong("last_lat_bits", Double.doubleToLongBits(lat));
+                    editor.putLong("last_lon_bits", Double.doubleToLongBits(lon));
+                }
+                if (city != null && !city.trim().isEmpty()) {
+                    editor.putString("widget_city", city.trim());
+                }
+                if (elev != Integer.MIN_VALUE) {
+                    editor.putInt("last_elev_m", elev);
+                }
+                editor.putString("unit_system", unit);
+                editor.putString("experience_mode", mode);
+                editor.putString("unified_state_json", jsonStr);
+                editor.apply();
+                if (city != null && !city.trim().isEmpty()) {
+                    AtmosWidgetProvider.updateAllWidgets(appCtx);
+                }
+            } catch (Exception ignored) {
+                // Ignore malformed state payload
+            }
+        }
+
+        @JavascriptInterface
+        public void markOtaPending() {
+            SharedPreferences prefs = appCtx.getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putInt("ota_boot_attempts", 0)
+                    .putBoolean("ota_pending", true)
+                    .putBoolean("ota_rolled_back", false)
+                    .commit();
+        }
+
+        @JavascriptInterface
+        public void confirmBootSuccess() {
+            SharedPreferences prefs = appCtx.getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putInt("ota_boot_attempts", 0)
+                    .putBoolean("ota_pending", false)
+                    .putBoolean("ota_rolled_back", false)
+                    .apply();
+        }
+
+        @JavascriptInterface
+        public boolean wasOtaRolledBack() {
+            SharedPreferences prefs = appCtx.getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+            return prefs.getBoolean("ota_rolled_back", false);
+        }
+
+        @JavascriptInterface
+        public boolean isIgnoringBatteryOptimizations() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+            try {
+                PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+                return pm != null && pm.isIgnoringBatteryOptimizations(appCtx.getPackageName());
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean requestBatteryOptimizationExemption() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception e) {
+                    try {
+                        Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                        startActivity(fallback);
+                    } catch (Exception ignored) {
+                        // Settings unavailable
+                    }
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
         public void updateWidgetData(String city, String temp, String condition, String precip, String updatedTime, double lat, double lon) {
             SharedPreferences prefs = appCtx.getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
             prefs.edit()
@@ -105,7 +201,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 conn.setReadTimeout(timeoutMs);
                 conn.setUseCaches(false);
                 conn.setRequestProperty("Cache-Control", "no-cache");
-                conn.setRequestProperty("User-Agent", "GeminiAtmos-Android");
+                conn.setRequestProperty("User-Agent", "GeminiAtmos/1.0 (+https://github.com/batus80ef-ctrl/Atmos-weather)");
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String next = conn.getHeaderField("Location");
@@ -157,7 +253,8 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         public boolean activateOtaAndReload() {
             File otaDir = new File(appCtx.getFilesDir(), "ota-dist");
             File otaIndex = new File(otaDir, "index.html");
-            if (otaIndex.exists() && bridge != null) {
+            File otaBundle = new File(otaDir, "app.bundle.js");
+            if (otaIndex.exists() && otaBundle.exists() && bridge != null) {
                 runOnUiThread(() -> bridge.setServerBasePath(otaDir.getAbsolutePath()));
                 return true;
             }
@@ -201,14 +298,32 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Immediately redirect Bridge WebView base path to OTA bundle if newer/valid
+        // Automatic OTA validation & rollback guard: require both index.html + app.bundle.js
+        // and rollback to embedded assets/public if ota_boot_attempts >= 2 without boot confirmation.
+        SharedPreferences prefs = getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
         File otaDir = new File(getFilesDir(), "ota-dist");
         File otaIndex = new File(otaDir, "index.html");
-        if (otaIndex.exists()) {
-            if (!isOtaNewerOrEqualApk(otaDir)) {
+        File otaBundle = new File(otaDir, "app.bundle.js");
+        if (otaDir.exists()) {
+            boolean hasRequired = otaIndex.exists() && otaBundle.exists();
+            if (!hasRequired || !isOtaNewerOrEqualApk(otaDir)) {
                 deleteRecursive(otaDir);
-            } else if (this.bridge != null) {
-                this.bridge.setServerBasePath(otaDir.getAbsolutePath());
+                prefs.edit().putInt("ota_boot_attempts", 0).putBoolean("ota_pending", false).apply();
+            } else {
+                int attempts = prefs.getInt("ota_boot_attempts", 0) + 1;
+                if (attempts >= 2) {
+                    deleteRecursive(otaDir);
+                    prefs.edit()
+                            .putInt("ota_boot_attempts", 0)
+                            .putBoolean("ota_pending", false)
+                            .putBoolean("ota_rolled_back", true)
+                            .commit();
+                } else {
+                    prefs.edit().putInt("ota_boot_attempts", attempts).commit();
+                    if (this.bridge != null) {
+                        this.bridge.setServerBasePath(otaDir.getAbsolutePath());
+                    }
+                }
             }
         }
 
@@ -238,21 +353,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         // Schedule periodic 60-minute background hazard check
-        try {
-            Constraints constraints = new Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build();
-            PeriodicWorkRequest workReq = new PeriodicWorkRequest.Builder(WeatherAlertWorker.class, 60, TimeUnit.MINUTES)
-                    .setConstraints(constraints)
-                    .build();
-            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-                    "atmos_bg_weather_alert",
-                    ExistingPeriodicWorkPolicy.KEEP,
-                    workReq
-            );
-        } catch (Exception ignored) {
-            // Do not crash launch if WorkManager fails on restricted ROMs
-        }
+        WeatherAlertWorker.schedulePeriodicAlerts(this);
     }
 
     private void createCriticalNotificationChannel() {

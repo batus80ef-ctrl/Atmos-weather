@@ -97,7 +97,8 @@ const ENDPOINTS = {
   rainviewer: 'https://api.rainviewer.com/public/weather-maps.json',
   osrm: 'https://router.project-osrm.org/route/v1/driving',
   osrmBackup: 'https://routing.openstreetmap.de/routed-car/route/v1/driving',
-  metar: 'https://aviationweather.gov/api/data/metar'
+  metar: 'https://aviationweather.gov/api/data/metar',
+  metNo: 'https://api.met.no/weatherapi/locationforecast/2.0/compact'
 };
 
 export function getActiveNWPRunCycle() {
@@ -699,9 +700,139 @@ function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson
   };
 }
 
+async function fetchMetNoBackupBundle(lat, lon, elevationHint = null) {
+  const metNoUrl = `${ENDPOINTS.metNo}?lat=${Number(lat).toFixed(4)}&lon=${Number(lon).toFixed(4)}`;
+  let json = null;
+
+  const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+  if (bridge && typeof bridge.fetchTextNative === 'function') {
+    try {
+      const raw = bridge.fetchTextNative(metNoUrl);
+      if (raw && raw.trim().startsWith('{')) {
+        json = JSON.parse(raw);
+      }
+    } catch {
+      json = null;
+    }
+  }
+
+  if (!json) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const res = await fetch(metNoUrl, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(`MET.no HTTP ${res.status}`);
+      json = await res.json();
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+  }
+
+  const tsList = json?.properties?.timeseries;
+  if (!Array.isArray(tsList) || tsList.length < 4) {
+    throw new Error('MET.no timeseries empty');
+  }
+
+  const geomElev = Number(json?.geometry?.coordinates?.[2]);
+  const elev = Number.isFinite(geomElev)
+    ? geomElev
+    : safeNum(elevationHint, estimateFallbackElevation(lat, lon));
+
+  const times = [];
+  const hourly = {};
+  HOURLY_VARS.forEach((v) => {
+    hourly[v] = [];
+  });
+  hourly.precipitation_probability = [];
+
+  for (let i = 0; i < Math.min(168, tsList.length); i++) {
+    const step = tsList[i];
+    const det = step?.data?.instant?.details || {};
+    const n1 = step?.data?.next_1_hours?.details || step?.data?.next_6_hours?.details || {};
+
+    const t2 = safeNum(det.air_temperature, 8);
+    const rh = clamp(safeNum(det.relative_humidity, 70), 5, 100);
+    const press = safeNum(det.air_pressure_at_sea_level, 1013);
+    const windKmh = Number((safeNum(det.wind_speed, 3) * 3.6).toFixed(1));
+    const windDir = Math.round(safeNum(det.wind_from_direction, 220));
+    const gustKmh = Number((safeNum(det.wind_speed_of_gust, (windKmh / 3.6) * 1.45) * 3.6).toFixed(1));
+    const precip = Math.max(0, safeNum(n1.precipitation_amount, 0));
+    const snow = t2 <= 1.2 && precip > 0 ? Number((precip * 0.85).toFixed(2)) : 0;
+    const dew = Number((t2 - (100 - rh) / 5).toFixed(1));
+    const cTot = clamp(safeNum(det.cloud_area_fraction, 45), 0, 100);
+    const cLow = clamp(safeNum(det.cloud_area_fraction_low, cTot * 0.55), 0, 100);
+    const cMid = clamp(safeNum(det.cloud_area_fraction_medium, cTot * 0.45), 0, 100);
+    const cHigh = clamp(safeNum(det.cloud_area_fraction_high, cTot * 0.35), 0, 100);
+    const uv = clamp(safeNum(det.ultraviolet_index_clear_sky, 0), 0, 12);
+
+    times.push(String(step.time).slice(0, 16));
+    hourly.temperature_2m.push(t2);
+    hourly.relative_humidity_2m.push(rh);
+    hourly.dew_point_2m.push(dew);
+    hourly.apparent_temperature.push(Number((t2 - windKmh * 0.08).toFixed(1)));
+    hourly.precipitation.push(precip);
+    hourly.rain.push(t2 > 1.2 ? precip : 0);
+    hourly.showers.push(0);
+    hourly.snowfall.push(snow);
+    hourly.snow_depth.push(snow > 0 ? Number((snow * 0.6).toFixed(2)) : 0);
+    hourly.freezing_level_height.push(Math.round(clamp(elev + Math.max(0, t2) * 154, 0, 5000)));
+    hourly.surface_pressure.push(Number((press - elev * 0.11).toFixed(1)));
+    hourly.cloud_cover.push(cTot);
+    hourly.cloud_cover_low.push(cLow);
+    hourly.cloud_cover_mid.push(cMid);
+    hourly.cloud_cover_high.push(cHigh);
+    hourly.visibility.push(precip > 1 ? 6500 : cLow > 80 ? 11000 : 18000);
+    hourly.wind_speed_10m.push(windKmh);
+    hourly.wind_speed_80m.push(Number((windKmh * 1.28).toFixed(1)));
+    hourly.wind_speed_120m.push(Number((windKmh * 1.4).toFixed(1)));
+    hourly.wind_direction_10m.push(windDir);
+    hourly.wind_gusts_10m.push(gustKmh);
+    hourly.cape.push(0);
+    hourly.convective_inhibition.push(-35);
+    hourly.shortwave_radiation.push(Math.round(uv * 110));
+    hourly.uv_index.push(uv);
+    hourly.soil_moisture_0_to_1cm.push(0.24);
+    hourly.temperature_1000hPa.push(Number((t2 + elev * 0.0065).toFixed(2)));
+    hourly.temperature_925hPa.push(Number((t2 - 3.5).toFixed(2)));
+    hourly.temperature_850hPa.push(Number((t2 - 6.5).toFixed(2)));
+    hourly.temperature_700hPa.push(Number((t2 - 15.5).toFixed(2)));
+    hourly.temperature_500hPa.push(Number((t2 - 31.0).toFixed(2)));
+    hourly.relative_humidity_925hPa.push(Math.round(clamp(rh * 1.02, 15, 100)));
+    hourly.relative_humidity_850hPa.push(Math.round(clamp(rh * 0.88, 15, 100)));
+    hourly.relative_humidity_700hPa.push(Math.round(clamp(rh * 0.72, 10, 100)));
+    hourly.wind_speed_925hPa.push(Number((windKmh * 1.45).toFixed(1)));
+    hourly.wind_speed_850hPa.push(Number((windKmh * 1.75).toFixed(1)));
+    hourly.wind_speed_500hPa.push(Number((windKmh * 2.65).toFixed(1)));
+    hourly.wind_direction_850hPa.push((windDir + 22) % 360);
+    hourly.wind_direction_500hPa.push((windDir + 42) % 360);
+    hourly.geopotential_height_1000hPa.push(115);
+    hourly.geopotential_height_925hPa.push(765);
+    hourly.geopotential_height_850hPa.push(1450);
+    hourly.geopotential_height_700hPa.push(3000);
+    hourly.geopotential_height_500hPa.push(5500);
+    hourly.precipitation_probability.push(precip > 0.2 ? clamp(Math.round(45 + precip * 14), 45, 95) : clamp(Math.round(cLow * 0.25), 5, 35));
+  }
+
+  const fakeForecast = {
+    latitude: lat,
+    longitude: lon,
+    elevation: elev,
+    hourly: { time: times, ...hourly }
+  };
+  const bundle = normalizeMultiModelResponse(fakeForecast, null, null, null, lat, lon);
+  bundle.sourceMode = 'metno-backup';
+  bundle.gridResolutionLabel = 'MET Norway Backup (2.5 km / 10 km)';
+  return bundle;
+}
+
 /**
  * Fetches live multi-model forecast (ECMWF, GFS, ICON) + Air Quality + 72h Hindcast + Ensemble API,
- * using IndexedDB stale-while-revalidate + 6000ms AbortController timeout + HTTP 429 cache preservation.
+ * using IndexedDB stale-while-revalidate + 6000ms AbortController timeout + MET Norway backup + offline cache preservation.
  */
 export async function fetchMultiModelWeather(
   lat,
@@ -842,14 +973,28 @@ export async function fetchMultiModelWeather(
   try {
     return await fetchLiveBundle();
   } catch (err) {
-    console.warn('[WeatherService] Live API fallback activated:', err?.message);
-    const staleEntry = await getCacheEntryAsync(activeKey, Infinity);
+    console.warn('[WeatherService] Primary Open-Meteo failed, trying MET Norway backup:', err?.message);
+    try {
+      const metNoBundle = await fetchMetNoBackupBundle(lat, lon, elevationHint);
+      metNoBundle.detailLevel = isExpert ? 'expert' : 'standard';
+      const ts = Date.now();
+      setCached(activeKey, metNoBundle);
+      return { ...metNoBundle, fromCache: false, cacheTimestamp: ts };
+    } catch (metErr) {
+      console.warn('[WeatherService] MET Norway backup unavailable, checking IndexedDB offline cache:', metErr?.message);
+    }
+
+    const stalePrimary = await getCacheEntryAsync(activeKey, Infinity);
+    const staleAlt = !stalePrimary?.data
+      ? await getCacheEntryAsync(isExpert ? stdKey : expertKey, Infinity)
+      : null;
+    const staleEntry = stalePrimary?.data ? stalePrimary : staleAlt;
     if (staleEntry?.data) {
       return {
         ...staleEntry.data,
         detailLevel: staleEntry.data.detailLevel || (isExpert ? 'expert' : 'standard'),
         gridResolutionLabel: staleEntry.data.gridResolutionLabel || 'ECMWF ~9 km / ICON ~7 km',
-        sourceMode: err?.status === 429 ? 'rate-limited-cache' : 'stale-cache',
+        sourceMode: 'offline-cache',
         cacheTimestamp: staleEntry.ts,
         fromCache: true
       };
@@ -866,13 +1011,34 @@ export async function fetchMultiModelWeather(
 
 /**
  * Fetches nearest real ground station METAR observation via AviationWeather.gov,
- * with Open-Meteo current surface fallback when METAR is CORS-blocked or out of range.
+ * strictly enforcing <= 65 km distance and <= 450 m elevation difference.
  */
-export async function fetchNearestMetar(lat, lon) {
-  const key = cacheKey('metar_v1', lat, lon);
+export async function fetchNearestMetar(lat, lon, targetElevationM = null) {
+  const key = cacheKey('metar_v2', lat, lon);
+  const refElev = Number.isFinite(Number(targetElevationM))
+    ? Number(targetElevationM)
+    : estimateFallbackElevation(lat, lon);
   const cached = await getCacheEntryAsync(key, 15 * 60 * 1000);
-  if (cached && !cached.stale) {
-    return { ...cached.data, fromCache: true, cacheTimestamp: cached.ts };
+  if (cached?.data && !cached.stale) {
+    const dOk = Number(cached.data.distKm) <= 65;
+    const eOk = cached.data.stationElevM === null || cached.data.stationElevM === undefined
+      ? true
+      : Math.abs(Number(cached.data.stationElevM) - refElev) <= 450;
+    if (!cached.data.incompatible && dOk && eOk) {
+      return { ...cached.data, fromCache: true, cacheTimestamp: cached.ts };
+    }
+    if (cached.data.isMetar && (!dOk || !eOk)) {
+      return {
+        stationId: cached.data.stationId,
+        distKm: cached.data.distKm,
+        stationElevM: cached.data.stationElevM,
+        incompatible: true,
+        incompatibleLabel: 'Yakın Rakım Uyumlu İstasyon Yok',
+        isMetar: false,
+        tempC: null,
+        source: 'metar-topo-filtered'
+      };
+    }
   }
 
   const haversineKm = (aLat, aLon, bLat, bLon) => {
@@ -889,21 +1055,47 @@ export async function fetchNearestMetar(lat, lon) {
     const minLon = clamp(lon - 0.95, -179, 179).toFixed(3);
     const maxLon = clamp(lon + 0.95, -179, 179).toFixed(3);
     const metarUrl = `${ENDPOINTS.metar}?bbox=${minLat},${minLon},${maxLat},${maxLon}&format=json`;
-    const list = await fetchJsonWithRetry(metarUrl, 6000, 0);
+
+    let list = null;
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.fetchTextNative === 'function') {
+      try {
+        const txt = bridge.fetchTextNative(metarUrl);
+        if (txt && txt.trim().startsWith('[')) list = JSON.parse(txt);
+      } catch {
+        list = null;
+      }
+    }
+    if (!list) {
+      list = await fetchJsonWithRetry(metarUrl, 6000, 0);
+    }
+
     if (Array.isArray(list) && list.length > 0) {
       let best = null;
       let bestDist = Infinity;
+      let closestRejected = null;
+      let closestRejectedDist = Infinity;
+
       for (const m of list) {
         const mLat = Number(m.lat);
         const mLon = Number(m.lon);
-        if (!Number.isFinite(mLat) || !Number.isFinite(mLon)) continue;
+        if (!Number.isFinite(mLat) || !Number.isFinite(mLon) || !Number.isFinite(Number(m.temp))) continue;
         const dKm = haversineKm(lat, lon, mLat, mLon);
-        if (dKm < bestDist) {
-          bestDist = dKm;
-          best = m;
+        const mElev = Number.isFinite(Number(m.elev)) ? Math.round(Number(m.elev)) : null;
+        const elevOk = mElev === null || Math.abs(mElev - refElev) <= 450;
+
+        if (dKm <= 65 && elevOk) {
+          if (dKm < bestDist) {
+            bestDist = dKm;
+            best = m;
+          }
+        } else if (dKm < closestRejectedDist) {
+          closestRejectedDist = dKm;
+          closestRejected = m;
         }
       }
-      if (best && Number.isFinite(Number(best.temp))) {
+
+      if (best) {
         const out = {
           stationId: String(best.icaoId || best.stationId || 'METAR'),
           stationName: String(best.name || best.icaoId || 'Havalimanı İstasyonu'),
@@ -917,18 +1109,35 @@ export async function fetchNearestMetar(lat, lon) {
           rawOb: String(best.rawOb || ''),
           obsTime: String(best.reportTime || best.obsTime || new Date().toISOString()),
           isMetar: true,
+          incompatible: false,
           source: 'aviationweather-metar',
           cacheTimestamp: Date.now()
         };
         setCached(key, out);
         return out;
       }
+
+      if (closestRejected) {
+        const rejectedOut = {
+          stationId: String(closestRejected.icaoId || closestRejected.stationId || 'METAR'),
+          distKm: Number(closestRejectedDist.toFixed(1)),
+          stationElevM: Number.isFinite(Number(closestRejected.elev)) ? Math.round(Number(closestRejected.elev)) : null,
+          incompatible: true,
+          incompatibleLabel: 'Yakın Rakım Uyumlu İstasyon Yok',
+          isMetar: false,
+          tempC: null,
+          source: 'metar-topo-filtered',
+          cacheTimestamp: Date.now()
+        };
+        setCached(key, rejectedOut);
+        return rejectedOut;
+      }
     }
   } catch {
     // AviationWeather unavailable or CORS-blocked on localhost; fallback below
   }
 
-  if (cached?.data) {
+  if (cached?.data && !cached.data.incompatible) {
     return { ...cached.data, source: 'stale-metar-cache', cacheTimestamp: cached.ts };
   }
 
@@ -955,6 +1164,7 @@ export async function fetchNearestMetar(lat, lon) {
         rawOb: null,
         obsTime: String(cur.time || new Date().toISOString()),
         isMetar: false,
+        incompatible: false,
         source: 'open-meteo-surface',
         cacheTimestamp: Date.now()
       };

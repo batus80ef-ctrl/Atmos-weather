@@ -288,12 +288,38 @@ export class DashboardUI {
     const raw = document.getElementById('hero-metar-raw');
     if (!strip || !txt) return;
 
-    if (!metar || !Number.isFinite(Number(metar.tempC)) || (!metar.isMetar && this.experienceMode === 'standard')) {
+    if (!metar) {
       strip.classList.add('hidden');
+      strip.classList.remove('metar-incompatible');
       return;
     }
 
-    strip.classList.remove('hidden');
+    const elevTooFar =
+      metar.isMetar &&
+      metar.stationElevM !== null &&
+      metar.stationElevM !== undefined &&
+      Number.isFinite(Number(targetElevationM)) &&
+      Math.abs(Number(metar.stationElevM) - Number(targetElevationM)) > 450;
+    const distTooFar = metar.isMetar && Number.isFinite(Number(metar.distKm)) && Number(metar.distKm) > 65;
+
+    if (metar.incompatible || elevTooFar || distTooFar) {
+      strip.classList.remove('hidden');
+      strip.classList.add('metar-incompatible');
+      txt.textContent = metar.incompatibleLabel || 'Yakın Rakım Uyumlu İstasyon Yok';
+      if (raw) {
+        raw.textContent = '';
+        raw.style.display = 'none';
+      }
+      return;
+    }
+
+    if (!Number.isFinite(Number(metar.tempC)) || (!metar.isMetar && this.experienceMode === 'standard')) {
+      strip.classList.add('hidden');
+      strip.classList.remove('metar-incompatible');
+      return;
+    }
+
+    strip.classList.remove('hidden', 'metar-incompatible');
     const diffC = metar.tempC - safeNum(modelTempC, metar.tempC);
     const diffStr = `${diffC >= 0 ? '+' : ''}${diffC.toFixed(1)}°C`;
 
@@ -533,20 +559,36 @@ export class DashboardUI {
     const lo24 = temps24.length ? Math.min(...temps24) : snap.temp;
 
     const srcEl = document.getElementById('data-source-pill');
+    const offlineBanner = document.getElementById('offline-cache-banner');
+    const offlineText = document.getElementById('offline-cache-text');
+    const cacheTime = bundle.cacheTimestamp
+      ? new Date(bundle.cacheTimestamp).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+      : new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+
     if (srcEl) {
-      const cacheTime = bundle.cacheTimestamp
-        ? new Date(bundle.cacheTimestamp).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
-        : '';
       const map = {
         'live-api': { text: 'Canlı Çoklu-Model API', cls: 'pill-live' },
-        'cached-api': { text: cacheTime ? `Önbellek (${cacheTime})` : 'Önbellek (Canlı)', cls: 'pill-cache' },
-        'stale-cache': { text: cacheTime ? `Son Geçerli Veri (${cacheTime})` : 'Önbellek Verisi', cls: 'pill-cache' },
-        'rate-limited-cache': { text: cacheTime ? `API Limiti — Önbellek (${cacheTime})` : 'API Limiti — Önbellek', cls: 'pill-fallback' },
+        'cached-api': { text: `Önbellek (${cacheTime})`, cls: 'pill-cache' },
+        'metno-backup': { text: `MET Norway Yedek (${cacheTime})`, cls: 'pill-cache' },
+        'offline-cache': { text: `Çevrimdışı Önbellek • Son güncelleme: ${cacheTime}`, cls: 'pill-fallback' },
+        'stale-cache': { text: `Çevrimdışı Önbellek • Son güncelleme: ${cacheTime}`, cls: 'pill-fallback' },
+        'rate-limited-cache': { text: `Çevrimdışı Önbellek • Son güncelleme: ${cacheTime}`, cls: 'pill-fallback' },
         'physics-fallback': { text: 'Fizik Fallback Motoru', cls: 'pill-fallback' }
       };
       const cfg = map[bundle.sourceMode] || map['live-api'];
       srcEl.textContent = cfg.text;
       srcEl.className = `status-pill ${cfg.cls}`;
+    }
+
+    if (offlineBanner && offlineText) {
+      const isOfflineMode =
+        bundle.sourceMode === 'offline-cache' ||
+        bundle.sourceMode === 'stale-cache' ||
+        bundle.sourceMode === 'rate-limited-cache';
+      offlineBanner.classList.toggle('hidden', !isOfflineMode);
+      if (isOfflineMode) {
+        offlineText.textContent = `📡 Çevrimdışı Önbellek • Son güncelleme: ${cacheTime}`;
+      }
     }
 
     const gridResEl = document.getElementById('grid-res-badge');

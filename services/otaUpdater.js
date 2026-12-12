@@ -54,6 +54,30 @@ export function getCurrentVersionString() {
   return `1.0.${curBuild}`;
 }
 
+async function computeSha256Hex(u8) {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('WebCrypto SHA-256 kullanılamıyor');
+  }
+  const digest = await crypto.subtle.digest('SHA-256', u8);
+  const bytes = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function hasZipMagicHeader(u8) {
+  return Boolean(
+    u8 &&
+    u8.length >= 4 &&
+    u8[0] === 0x50 &&
+    u8[1] === 0x4b &&
+    u8[2] === 0x03 &&
+    u8[3] === 0x04
+  );
+}
+
 export async function checkForOTAUpdate() {
   const bust = Date.now();
   const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
@@ -114,9 +138,11 @@ export async function checkForOTAUpdate() {
 
     const curBuild = getCurrentBuildNumber();
     const nextBuild = Number(meta.buildNumber);
+    const sha256 = typeof meta.sha256 === 'string' ? meta.sha256.trim().toLowerCase() : '';
     lastRemoteOtaMeta = {
       buildNumber: nextBuild,
-      version: meta.version || `1.0.${nextBuild}`
+      version: meta.version || `1.0.${nextBuild}`,
+      sha256
     };
     if (nextBuild > curBuild) {
       return {
@@ -125,6 +151,7 @@ export async function checkForOTAUpdate() {
         nextBuild,
         version: meta.version || `1.0.${nextBuild}`,
         zipUrl,
+        sha256,
         notes: meta.notes || ''
       };
     }
@@ -134,6 +161,7 @@ export async function checkForOTAUpdate() {
       currentBuild: curBuild,
       latestBuild: nextBuild,
       remoteVersion: meta.version || `1.0.${nextBuild}`,
+      sha256,
       upToDate: true
     };
   } catch (err) {
@@ -169,30 +197,100 @@ export async function applyOTAUpdate(updateInfo, onProgress = null) {
     zipBytes = new Uint8Array(await res.arrayBuffer());
   }
 
-  if (onProgress) onProgress('Paket açılıyor (fflate)...', 45);
+  if (onProgress) onProgress('Bütünlük doğrulanıyor (ZIP + SHA-256)...', 32);
+  if (!hasZipMagicHeader(zipBytes)) {
+    throw new Error('Geçersiz ZIP dosya başlığı (0x504B0304 bekleniyor)');
+  }
+
+  const expectedSha = typeof updateInfo.sha256 === 'string' ? updateInfo.sha256.trim().toLowerCase() : '';
+  if (!/^[a-f0-9]{64}$/.test(expectedSha)) {
+    throw new Error('ota-update.json içinde geçerli SHA-256 özeti eksik — güvenlik iptali');
+  }
+  const actualSha = await computeSha256Hex(zipBytes);
+  if (actualSha !== expectedSha) {
+    throw new Error('SHA-256 bütünlük doğrulaması başarısız! İndirme iptal edildi.');
+  }
+
+  if (onProgress) onProgress('Paket staging klasörüne açılıyor...', 45);
   const unzipped = unzipSync(zipBytes);
   const entries = Object.entries(unzipped).filter(([name]) => name && !name.endsWith('/'));
   if (!entries.length) throw new Error('Boş OTA arşivi');
 
   if (Capacitor.isNativePlatform()) {
+    try {
+      await Filesystem.rmdir({ path: 'ota-staging', directory: Directory.Data, recursive: true });
+    } catch {
+      // No stale staging dir
+    }
+
     let done = 0;
     for (const [rawPath, bytes] of entries) {
-      // Guarantee leading "./" or "dist/" prefix is stripped so files sit directly in Directory.Data/ota-dist/
       const cleanRel = rawPath
         .replace(/^(?:\.?\/)+/, '')
         .replace(/^dist\//i, '')
         .replace(/^\/+/, '');
       if (!cleanRel || cleanRel.includes('..')) continue;
       await Filesystem.writeFile({
-        path: `ota-dist/${cleanRel}`,
+        path: `ota-staging/${cleanRel}`,
         data: uint8ToBase64(bytes),
         directory: Directory.Data,
         recursive: true
       });
       done++;
       if (onProgress) {
-        onProgress(`Yazılıyor (${done}/${entries.length})...`, Math.round(45 + (done / entries.length) * 50));
+        onProgress(`Staging yazılıyor (${done}/${entries.length})...`, Math.round(45 + (done / entries.length) * 40));
       }
+    }
+
+    // Verify critical entry files exist and are > 10 KB inside ota-staging before promoting
+    if (onProgress) onProgress('Kritik dosyalar doğrulanıyor...', 88);
+    let idxStat;
+    let bundleStat;
+    try {
+      idxStat = await Filesystem.stat({ path: 'ota-staging/index.html', directory: Directory.Data });
+      bundleStat = await Filesystem.stat({ path: 'ota-staging/app.bundle.js', directory: Directory.Data });
+    } catch {
+      throw new Error('OTA staging içinde index.html veya app.bundle.js eksik');
+    }
+    if ((Number(idxStat?.size) || 0) <= 10240 || (Number(bundleStat?.size) || 0) <= 10240) {
+      throw new Error('OTA bundle boyut kontrolü (>10 KB) başarısız');
+    }
+
+    // Atomic promotion: ota-staging -> ota-dist
+    if (onProgress) onProgress('Yükseltme etkinleştiriliyor...', 94);
+    try {
+      await Filesystem.rmdir({ path: 'ota-dist', directory: Directory.Data, recursive: true });
+    } catch {
+      // No existing ota-dist
+    }
+    try {
+      await Filesystem.rename({
+        from: 'ota-staging',
+        to: 'ota-dist',
+        directory: Directory.Data
+      });
+    } catch {
+      // Fallback copy if atomic directory rename fails on an older ROM
+      for (const [rawPath, bytes] of entries) {
+        const cleanRel = rawPath
+          .replace(/^(?:\.?\/)+/, '')
+          .replace(/^dist\//i, '')
+          .replace(/^\/+/, '');
+        if (!cleanRel || cleanRel.includes('..')) continue;
+        await Filesystem.writeFile({
+          path: `ota-dist/${cleanRel}`,
+          data: uint8ToBase64(bytes),
+          directory: Directory.Data,
+          recursive: true
+        });
+      }
+      try {
+        await Filesystem.rmdir({ path: 'ota-staging', directory: Directory.Data, recursive: true });
+      } catch {}
+    }
+
+    if (bridge && typeof bridge.markOtaPending === 'function') {
+      bridge.markOtaPending();
     }
   }
 
