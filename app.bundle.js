@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-11T23:37:10.133Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T10:28:07.344Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -18478,90 +18478,129 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
   });
 
   // ui/dashboard.js
-  function getWeatherIconSVG(phase, cloudPct, isNight, cape, size = 30) {
+  function hideAllChartTooltips() {
+    if (typeof document === "undefined") return;
+    document.querySelectorAll(".chart-tooltip").forEach((el) => {
+      el.style.display = "none";
+    });
+  }
+  function getWeatherIconSVG(phase, cloudPct, isNight, cape, size = 32) {
     const s2 = size;
     const uid = ++_svgSeq;
-    const cloudBack = `<defs>
-    <linearGradient id="cb_${uid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#64748b"/></linearGradient>
-    <linearGradient id="cf_${uid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/><stop offset="100%" stop-color="#cbd5e1" stop-opacity="0.88"/></linearGradient>
-    <radialGradient id="sg_${uid}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fef08a"/><stop offset="65%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/></radialGradient>
-    <linearGradient id="rg_${uid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#7dd3fc"/><stop offset="100%" stop-color="#0284c7"/></linearGradient>
-    <filter id="gl_${uid}" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="1.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    const defs = `<defs>
+    <linearGradient id="cb_${uid}" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#cbd5e1" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#475569" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="cf_${uid}" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="55%" stop-color="#e2e8f0" stop-opacity="0.93"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.86"/>
+    </linearGradient>
+    <radialGradient id="sg_${uid}" cx="45%" cy="40%" r="55%">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="38%" stop-color="#fde047"/>
+      <stop offset="78%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </radialGradient>
+    <radialGradient id="sh_${uid}" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fde047" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#fbbf24" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rg_${uid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="40%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <radialGradient id="mn_${uid}" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="65%" stop-color="#e2e8f0"/>
+      <stop offset="100%" stop-color="#94a3b8"/>
+    </radialGradient>
+    <filter id="gl_${uid}" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
   </defs>`;
+    const frontCloud = `<path d="M7.2 22.8h19.2a4.9 4.9 0 0 0 1-9.7A6.8 6.8 0 0 0 14.2 10.1a5.4 5.4 0 0 0-7 12.7z" fill="url(#cf_${uid})" stroke="rgba(255,255,255,0.65)" stroke-width="0.65"/>`;
+    const backCloud = `<path d="M12.2 18.2h14.6a4.1 4.1 0 0 0 .8-8.1A5.8 5.8 0 0 0 16.4 7.8a4.6 4.6 0 0 0-4.2 10.4z" fill="url(#cb_${uid})" opacity="0.8"/>`;
     if (cape >= 450 && phase !== PRECIP_PHASES.NONE) {
-      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-      <path d="M12 18h14a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 16.5 8 4.5 4.5 0 0 0 12 18z" fill="url(#cb_${uid})" opacity="0.72"/>
-      <path d="M7.5 22h18a4.8 4.8 0 0 0 1-9.5A6.5 6.5 0 0 0 14 10a5.2 5.2 0 0 0-6.5 12z" fill="url(#cf_${uid})"/>
-      <path d="M19.5 19.5l-4.2 6.8h3.8l-1.8 6.2 6.4-8h-4l2-5z" fill="#fde047" filter="url(#gl_${uid})"/>
+      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+      ${backCloud}
+      ${frontCloud}
+      <path d="M19.8 19.2l-4.4 7.2h3.9l-2 6.8 6.9-8.5h-4.2l2.1-5.5z" fill="#fde047" stroke="#f59e0b" stroke-width="0.5" filter="url(#gl_${uid})"/>
     </svg>`;
     }
     if (phase === PRECIP_PHASES.DRY_SNOW || phase === PRECIP_PHASES.WET_SNOW) {
-      const flake = (fx, fy, fr) => `<g transform="translate(${fx},${fy})" stroke="#e0f2fe" stroke-width="1.15" stroke-linecap="round" filter="url(#gl_${uid})">
+      const flake = (fx, fy, fr) => `<g transform="translate(${fx},${fy})" stroke="#e0f2fe" stroke-width="1.2" stroke-linecap="round" filter="url(#gl_${uid})">
       <line x1="0" y1="-${fr}" x2="0" y2="${fr}"/>
       <line x1="-${(fr * 0.86).toFixed(1)}" y1="-${(fr * 0.5).toFixed(1)}" x2="${(fr * 0.86).toFixed(1)}" y2="${(fr * 0.5).toFixed(1)}"/>
       <line x1="-${(fr * 0.86).toFixed(1)}" y1="${(fr * 0.5).toFixed(1)}" x2="${(fr * 0.86).toFixed(1)}" y2="-${(fr * 0.5).toFixed(1)}"/>
-      <circle cx="0" cy="0" r="0.8" fill="#ffffff" stroke="none"/>
+      <circle cx="0" cy="0" r="0.95" fill="#ffffff" stroke="none"/>
     </g>`;
-      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-      <path d="M12 17h13.5a3.8 3.8 0 0 0 .8-7.5A5.2 5.2 0 0 0 16 7.5 4.2 4.2 0 0 0 12 17z" fill="url(#cb_${uid})" opacity="0.7"/>
-      <path d="M7.5 21h18.5a4.6 4.6 0 0 0 .9-9.1A6.4 6.4 0 0 0 14 9.2 5 5 0 0 0 7.5 21z" fill="url(#cf_${uid})"/>
-      ${flake(12.5, 27, 2.7)}${flake(23.5, 26.5, 2.7)}${flake(18, 30.8, 2.5)}
+      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+      ${backCloud}
+      ${frontCloud}
+      ${flake(12.2, 27.6, 2.8)}${flake(23.8, 27.1, 2.8)}${flake(18, 31.4, 2.6)}
     </svg>`;
     }
     if (phase === PRECIP_PHASES.SLEET || phase === PRECIP_PHASES.FREEZING_RAIN) {
-      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-      <path d="M7.5 21h18.5a4.6 4.6 0 0 0 .9-9.1A6.4 6.4 0 0 0 14 9.2 5 5 0 0 0 7.5 21z" fill="url(#cf_${uid})"/>
-      <path d="M12.5 24c0 0-2 3.2-2 4.4a2 2 0 0 0 4 0c0-1.2-2-4.4-2-4.4z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
-      <polygon points="18.5,24 20.5,26 18.5,28 16.5,26" fill="#e0f2fe" filter="url(#gl_${uid})"/>
-      <path d="M24 23.5c0 0-2 3.2-2 4.4a2 2 0 0 0 4 0c0-1.2-2-4.4-2-4.4z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
+      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+      ${backCloud}
+      ${frontCloud}
+      <path d="M12.2 24.4c0 0-2 3.2-2 4.5a2 2 0 0 0 4 0c0-1.3-2-4.5-2-4.5z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
+      <polygon points="18.5,24.4 20.8,26.8 18.5,29.2 16.2,26.8" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="0.5" filter="url(#gl_${uid})"/>
+      <path d="M24.2 24c0 0-2 3.2-2 4.5a2 2 0 0 0 4 0c0-1.3-2-4.5-2-4.5z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
     </svg>`;
     }
     if (phase === PRECIP_PHASES.RAIN) {
-      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-      <path d="M12 17h13.5a3.8 3.8 0 0 0 .8-7.5A5.2 5.2 0 0 0 16 7.5 4.2 4.2 0 0 0 12 17z" fill="url(#cb_${uid})" opacity="0.72"/>
-      <path d="M7.5 21h18.5a4.6 4.6 0 0 0 .9-9.1A6.4 6.4 0 0 0 14 9.2 5 5 0 0 0 7.5 21z" fill="url(#cf_${uid})"/>
-      <path d="M12.5 23.8c0 0-1.8 3-1.8 4.1a1.8 1.8 0 0 0 3.6 0c0-1.1-1.8-4.1-1.8-4.1z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
-      <path d="M18 25c0 0-1.8 3-1.8 4.1a1.8 1.8 0 0 0 3.6 0c0-1.1-1.8-4.1-1.8-4.1z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
-      <path d="M23.5 23.8c0 0-1.8 3-1.8 4.1a1.8 1.8 0 0 0 3.6 0c0-1.1-1.8-4.1-1.8-4.1z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
+      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+      ${backCloud}
+      ${frontCloud}
+      <path d="M12.2 24.2c0 0-1.9 3.1-1.9 4.3a1.9 1.9 0 0 0 3.8 0c0-1.2-1.9-4.3-1.9-4.3z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
+      <path d="M18 25.6c0 0-1.9 3.1-1.9 4.3a1.9 1.9 0 0 0 3.8 0c0-1.2-1.9-4.3-1.9-4.3z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
+      <path d="M23.8 24.2c0 0-1.9 3.1-1.9 4.3a1.9 1.9 0 0 0 3.8 0c0-1.2-1.9-4.3-1.9-4.3z" fill="url(#rg_${uid})" filter="url(#gl_${uid})"/>
     </svg>`;
     }
     if (cloudPct >= 75) {
-      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-      <path d="M11 20h16a4.5 4.5 0 0 0 .9-8.9A6.2 6.2 0 0 0 16 9a5 5 0 0 0-5 11z" fill="url(#cb_${uid})" opacity="0.82"/>
-      <path d="M6.5 25.5h20a5.2 5.2 0 0 0 .9-10.3A7 7 0 0 0 14 12.2a5.6 5.6 0 0 0-7.5 13.3z" fill="url(#cf_${uid})"/>
+      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+      <path d="M11 20.5h16.2a4.6 4.6 0 0 0 .9-9.1A6.4 6.4 0 0 0 16 9a5.2 5.2 0 0 0-5 11.5z" fill="url(#cb_${uid})" opacity="0.88"/>
+      <path d="M6.4 26.2h20.4a5.3 5.3 0 0 0 .9-10.5A7.2 7.2 0 0 0 14 12.6a5.8 5.8 0 0 0-7.6 13.6z" fill="url(#cf_${uid})" stroke="rgba(255,255,255,0.65)" stroke-width="0.65"/>
     </svg>`;
     }
     if (cloudPct >= 30) {
       if (isNight) {
-        return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-        <path d="M23.5 7.5a6.2 6.2 0 1 0 5.5 9.2A5.2 5.2 0 0 1 23.5 7.5z" fill="#fef08a" filter="url(#gl_${uid})"/>
-        <circle cx="28" cy="8.5" r="0.9" fill="#e0f2fe"/>
-        <path d="M7.5 25.5h17.5a4.6 4.6 0 0 0 .8-9.1A6.2 6.2 0 0 0 13.5 14a5 5 0 0 0-6 11.5z" fill="url(#cf_${uid})"/>
+        return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+        <circle cx="24" cy="12" r="9" fill="#7dd3fc" opacity="0.16"/>
+        <path d="M23.5 6.8a6.6 6.6 0 1 0 5.8 9.6A5.5 5.5 0 0 1 23.5 6.8z" fill="url(#mn_${uid})" filter="url(#gl_${uid})"/>
+        <circle cx="28.6" cy="8.2" r="1" fill="#fef08a"/>
+        <path d="M7.2 26h18a4.8 4.8 0 0 0 .8-9.5A6.5 6.5 0 0 0 13.6 14a5.2 5.2 0 0 0-6.4 12z" fill="url(#cf_${uid})" stroke="rgba(255,255,255,0.65)" stroke-width="0.65"/>
       </svg>`;
       }
-      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-      <circle cx="23.5" cy="12.5" r="8.5" fill="url(#sg_${uid})" opacity="0.65"/>
-      <circle cx="23.5" cy="12.5" r="5.4" fill="#fbbf24" filter="url(#gl_${uid})"/>
-      <path d="M7.5 25.5h17.5a4.6 4.6 0 0 0 .8-9.1A6.2 6.2 0 0 0 13.5 14a5 5 0 0 0-6 11.5z" fill="url(#cf_${uid})"/>
+      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+      <circle cx="23.6" cy="12.2" r="10.2" fill="url(#sh_${uid})"/>
+      <circle cx="23.6" cy="12.2" r="6" fill="url(#sg_${uid})" filter="url(#gl_${uid})"/>
+      <path d="M7.2 26h18a4.8 4.8 0 0 0 .8-9.5A6.5 6.5 0 0 0 13.6 14a5.2 5.2 0 0 0-6.4 12z" fill="url(#cf_${uid})" stroke="rgba(255,255,255,0.68)" stroke-width="0.65"/>
     </svg>`;
     }
     if (isNight) {
-      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-      <circle cx="19" cy="18" r="11" fill="#7dd3fc" opacity="0.14"/>
-      <path d="M21 8.5a9.2 9.2 0 1 0 9.2 12.6A7.6 7.6 0 0 1 21 8.5z" fill="#f8fafc" filter="url(#gl_${uid})"/>
-      <circle cx="27.5" cy="9.5" r="1.2" fill="#fde047"/>
-      <circle cx="10.5" cy="11.5" r="1.0" fill="#bae6fd"/>
-      <circle cx="28.5" cy="24.5" r="0.9" fill="#bae6fd"/>
+      return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+      <circle cx="19" cy="18" r="13.5" fill="#7dd3fc" opacity="0.14"/>
+      <path d="M21 7.6a9.8 9.8 0 1 0 9.8 13.4A8.1 8.1 0 0 1 21 7.6z" fill="url(#mn_${uid})" filter="url(#gl_${uid})"/>
+      <circle cx="28" cy="9.2" r="1.25" fill="#fde047" filter="url(#gl_${uid})"/>
+      <circle cx="10.2" cy="11.2" r="1.05" fill="#bae6fd"/>
+      <circle cx="29" cy="24.5" r="0.95" fill="#bae6fd"/>
     </svg>`;
     }
-    return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${cloudBack}
-    <circle cx="18" cy="18" r="12.5" fill="url(#sg_${uid})" opacity="0.72"/>
-    <circle cx="18" cy="18" r="7.2" fill="#fbbf24" filter="url(#gl_${uid})"/>
-    <g stroke="#fde047" stroke-width="2" stroke-linecap="round">
-      <line x1="18" y1="3.5" x2="18" y2="7"/><line x1="18" y1="29" x2="18" y2="32.5"/>
-      <line x1="3.5" y1="18" x2="7" y2="18"/><line x1="29" y1="18" x2="32.5" y2="18"/>
-      <line x1="7.8" y1="7.8" x2="10.4" y2="10.4"/><line x1="25.6" y1="25.6" x2="28.2" y2="28.2"/>
-      <line x1="28.2" y1="7.8" x2="25.6" y2="10.4"/><line x1="10.4" y1="25.6" x2="7.8" y2="28.2"/>
+    return `<svg width="${s2}" height="${s2}" viewBox="0 0 36 36">${defs}
+    <circle cx="18" cy="18" r="15" fill="url(#sh_${uid})"/>
+    <circle cx="18" cy="18" r="8.4" fill="url(#sg_${uid})" filter="url(#gl_${uid})"/>
+    <g stroke="#fde047" stroke-width="1.9" stroke-linecap="round" opacity="0.92">
+      <line x1="18" y1="2.8" x2="18" y2="6.2"/><line x1="18" y1="29.8" x2="18" y2="33.2"/>
+      <line x1="2.8" y1="18" x2="6.2" y2="18"/><line x1="29.8" y1="18" x2="33.2" y2="18"/>
+      <line x1="7.3" y1="7.3" x2="9.8" y2="9.8"/><line x1="26.2" y1="26.2" x2="28.7" y2="28.7"/>
+      <line x1="28.7" y1="7.3" x2="26.2" y2="9.8"/><line x1="9.8" y1="26.2" x2="7.3" y2="28.7"/>
     </g>
   </svg>`;
   }
@@ -18625,6 +18664,20 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       init_precipitationSnowPhysics();
       init_nativeBridge();
       _svgSeq = 0;
+      if (typeof window !== "undefined" && !window.__atmosTooltipGlobalBound) {
+        window.__atmosTooltipGlobalBound = true;
+        window.addEventListener("scroll", hideAllChartTooltips, { passive: true });
+        document.addEventListener(
+          "touchstart",
+          (e) => {
+            if (!e.target?.closest?.(".chart-box")) hideAllChartTooltips();
+          },
+          { passive: true }
+        );
+        document.addEventListener("pointerdown", (e) => {
+          if (!e.target?.closest?.(".chart-box")) hideAllChartTooltips();
+        });
+      }
       DashboardUI = class {
         constructor() {
           this.unitSystem = "metric";
@@ -18669,7 +18722,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const txt = document.getElementById("hero-metar-text");
           const raw = document.getElementById("hero-metar-raw");
           if (!strip || !txt) return;
-          if (!metar || !Number.isFinite(Number(metar.tempC))) {
+          if (!metar || !Number.isFinite(Number(metar.tempC)) || !metar.isMetar && this.experienceMode === "standard") {
             strip.classList.add("hidden");
             return;
           }
@@ -18722,29 +18775,35 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           return `${Math.round(val)}${withUnit ? this.unitSystem === "imperial" ? " ft" : " m" : ""}`;
         }
         _bindChartTooltip(canvas, items, formatFn, axis = "x", onHoverIndex = null) {
-          if (!canvas) return;
+          if (!canvas || !canvas.parentElement) return;
           this._chartMeta.set(canvas.id, { items, formatFn, axis, onHoverIndex });
           if (canvas.dataset.tooltipBound) return;
           canvas.dataset.tooltipBound = "1";
-          let tip = document.getElementById("floating-chart-tooltip");
+          const parent = canvas.parentElement;
+          if (window.getComputedStyle(parent).position === "static") {
+            parent.style.position = "relative";
+          }
+          let tip = parent.querySelector(":scope > .chart-tooltip");
           if (!tip) {
             tip = document.createElement("div");
-            tip.id = "floating-chart-tooltip";
             tip.className = "chart-tooltip";
-            document.body.appendChild(tip);
+            parent.appendChild(tip);
           }
           const updateTip = (clientX, clientY) => {
             const meta = this._chartMeta.get(canvas.id);
             if (!meta || !meta.items?.length) return;
             const rect = canvas.getBoundingClientRect();
+            const parentRect = parent.getBoundingClientRect();
             if (rect.width < 4 || rect.height < 4) return;
             const rel = meta.axis === "y" ? 1 - clamp((clientY - rect.top) / Math.max(1, rect.height), 0, 1) : clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
             const idx = clamp(Math.round(rel * (meta.items.length - 1)), 0, meta.items.length - 1);
             const item = meta.items[idx];
             tip.innerHTML = meta.formatFn(item, idx);
             tip.style.display = "block";
-            tip.style.left = `${Math.min(window.innerWidth - 250, Math.max(10, clientX + 14))}px`;
-            tip.style.top = `${Math.max(10, clientY - 54)}px`;
+            const relX = clamp(clientX - parentRect.left + 10, 6, Math.max(8, parentRect.width - 210));
+            const relY = clamp(clientY - parentRect.top - 52, 6, Math.max(8, parentRect.height - 64));
+            tip.style.left = `${relX}px`;
+            tip.style.top = `${relY}px`;
             if (typeof meta.onHoverIndex === "function") {
               meta.onHoverIndex(idx, item);
             }
@@ -18823,7 +18882,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           document.getElementById("hero-active-time").textContent = snap.time.replace("T", " ");
           const iconSlot = document.getElementById("hero-weather-icon");
           if (iconSlot) {
-            iconSlot.innerHTML = getWeatherIconSVG(sim.phase, snap.cloud, snap.swRad < 15, snap.cape, 46);
+            iconSlot.innerHTML = getWeatherIconSVG(sim.phase, snap.cloud, snap.swRad < 15, snap.cape, 58);
           }
           document.getElementById("hero-temp").textContent = `${this.fmtTemp(snap.temp, false)}\xB0`;
           document.getElementById("hero-phase-badge").textContent = sim.phase === PRECIP_PHASES.NONE ? snap.cloud >= 75 ? "\xC7ok Bulutlu" : snap.cloud >= 30 ? "Par\xE7al\u0131 Bulutlu" : "A\xE7\u0131k G\xF6ky\xFCz\xFC" : sim.phase;
@@ -18861,7 +18920,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             }
           }
           document.getElementById("kpi-wind").innerHTML = `${this.fmtSpeed(snap.wind)} (${Math.round(snap.windDir)}\xB0)`;
-          document.getElementById("kpi-wind-sub").textContent = `Hamle ${this.fmtSpeed(snap.gust)} \u2022 850hPa ${this.fmtSpeed(analysis.ensemble.wind_speed_850hPa[idx])}`;
+          document.getElementById("kpi-wind-sub").textContent = this.experienceMode === "expert" ? `Hamle ${this.fmtSpeed(snap.gust)} \u2022 850hPa ${this.fmtSpeed(analysis.ensemble.wind_speed_850hPa[idx])}` : `Hamle ${this.fmtSpeed(snap.gust)}`;
           document.getElementById("kpi-humidity").textContent = `Nem %${Math.round(snap.rh)} \u2022 \xC7iy ${this.fmtTemp(snap.dew)}`;
           document.getElementById("kpi-humidity-sub").textContent = `Bulut Taban\u0131 (LCL): ${this.fmtElev(analysis.sector.aviation.lclMeters)}`;
           document.getElementById("kpi-aq").textContent = `EAQI ${Math.round(eaqi)} \u2022 PM2.5 ${pm25}`;
@@ -19267,7 +19326,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
               cards.push(`
           <button type="button" class="hour-card ${off === activeOffset ? "active" : ""}" data-off="${off}">
             <span class="hc-time">${hrLabel}</span>
-            ${getWeatherIconSVG(sim.phase, cloud, sw < 15, cape, 26)}
+            ${getWeatherIconSVG(sim.phase, cloud, sw < 15, cape, 30)}
             <strong class="hc-temp">${this.fmtTemp(t, false)}\xB0</strong>
             <small class="hc-precip">${sim.newSnowCm >= 0.1 ? `\u2744\uFE0F ${this.fmtDepth(sim.newSnowCm, false)}` : p >= 0.1 ? `\u{1F4A7} ${this.fmtPrecip(p, false)}` : "\u2014"}</small>
             <small class="hc-wind"><span style="display:inline-block;transform:rotate(${Math.round(wd)}deg)">\u2193</span> ${this.fmtSpeed(w, false)}</small>
@@ -19335,7 +19394,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
               return `
             <div class="daily-row">
               <span class="dr-day">${label}</span>
-              ${getWeatherIconSVG(d.domPhase, avgCloud, false, d.capeMax, 24)}
+              ${getWeatherIconSVG(d.domPhase, avgCloud, false, d.capeMax, 28)}
               <span class="dr-precip">${probLabel}</span>
               <span class="dr-min">${this.fmtTemp(d.minT, false)}\xB0</span>
               <div class="dr-bar-track"><div class="dr-bar-fill" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%"></div>${nowDotHtml}</div>
@@ -19395,8 +19454,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           ${makeCloudPuff(46, 17, 250, 12, cHigh, "#bae6fd")}
           ${makeCloudPuff(58, 52, 232, 16, cMid, "#93c5fd")}
           ${makeCloudPuff(48, 78, 244, 15, cLow, "#cbd5e1")}
-          <line x1="34" y1="${lclY.toFixed(1)}" x2="310" y2="${lclY.toFixed(1)}" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="4 3"/>
-          <text x="274" y="${Math.max(11, lclY - 3).toFixed(1)}" fill="#7dd3fc" font-size="8">LCL ${(lclM / 1e3).toFixed(1)}km</text>
+          <g class="expert-only">
+            <line x1="34" y1="${lclY.toFixed(1)}" x2="310" y2="${lclY.toFixed(1)}" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="4 3"/>
+            <text x="274" y="${Math.max(11, lclY - 3).toFixed(1)}" fill="#7dd3fc" font-size="8">LCL ${(lclM / 1e3).toFixed(1)}km</text>
+          </g>
         </svg>
       </div>
       <div>
@@ -20875,10 +20936,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           const indices = [];
           for (let i2 = 0; i2 < maxLen; i2 += step) indices.push(i2);
           if (indices.length < 2) return;
-          const pad = { l: 50, r: 18, t: 16, b: 24 };
+          const pad = { l: 46, r: 14, t: 30, b: 24 };
           const plotW = w - pad.l - pad.r;
           const totalPlotH = h - pad.t - pad.b;
-          const gap = 14;
+          const gap = 18;
           const trackH = (totalPlotH - gap * 2) / 3;
           const xOfIdx = (k) => pad.l + k / (indices.length - 1) * plotW;
           const tracks2 = [
@@ -20886,6 +20947,21 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             { title: "Bas\u0131n\xE7 (hPa)", field: "pressures", fmt: (v) => `${Math.round(v)}` },
             { title: "K\xFCm\xFClatif Kar (cm)", field: "cumSnow", fmt: (v) => `${v.toFixed(1)}cm` }
           ];
+          ctx.fillStyle = "#e2e8f0";
+          ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(tracks2[0].title, pad.l, 15);
+          ctx.textAlign = "right";
+          ctx.font = "700 10px -apple-system, BlinkMacSystemFont, sans-serif";
+          let rx = w - pad.r;
+          [...MODELS].reverse().forEach((m) => {
+            const s2 = wr.series[m.key];
+            const lbl = `\u25CF ${m.label.split(" ")[0]}`;
+            ctx.fillStyle = s2.color;
+            ctx.fillText(lbl, rx, 15);
+            rx -= ctx.measureText(lbl).width + 12;
+          });
+          ctx.textAlign = "left";
           tracks2.forEach((tr, tIdx) => {
             const topY = pad.t + tIdx * (trackH + gap);
             const vals = MODELS.flatMap((m) => indices.map((i2) => wr.series[m.key][tr.field][i2]));
@@ -20895,17 +20971,20 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
               maxV += 1;
               minV -= 0.5;
             }
-            const yOf = (v) => topY + trackH - (v - minV) / Math.max(0.1, maxV - minV) * (trackH - 14);
+            const yOf = (v) => topY + trackH - (v - minV) / Math.max(0.1, maxV - minV) * (trackH - 12);
+            if (tIdx > 0) {
+              ctx.fillStyle = "#cbd5e1";
+              ctx.font = "700 10px -apple-system, BlinkMacSystemFont, sans-serif";
+              ctx.fillText(tr.title, pad.l, topY - 4);
+            }
             ctx.fillStyle = "rgba(6, 10, 18, 0.48)";
             ctx.fillRect(pad.l, topY, plotW, trackH);
             ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
             ctx.strokeRect(pad.l, topY, plotW, trackH);
             ctx.fillStyle = "#94a3b8";
-            ctx.font = "600 9.5px Inter, sans-serif";
+            ctx.font = "600 9.5px -apple-system, BlinkMacSystemFont, sans-serif";
             ctx.fillText(tr.fmt(maxV), 4, topY + 12);
             ctx.fillText(tr.fmt(minV), 4, topY + trackH - 3);
-            ctx.fillStyle = "#cbd5e1";
-            ctx.fillText(tr.title, pad.l + 6, topY + 12);
             MODELS.forEach((m) => {
               const s2 = wr.series[m.key];
               ctx.strokeStyle = s2.color;
@@ -20933,19 +21012,11 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             ctx.lineTo(bx, pad.t + totalPlotH);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.fillStyle = "#f43f5e";
-            ctx.font = "700 10px Inter, sans-serif";
-            ctx.fillText(`\u26A1 Ayr\u0131\u015Fma +${biOff}s`, clamp(bx + 4, pad.l + 4, w - 95), pad.t + 12);
+            ctx.fillStyle = "#fda4af";
+            ctx.font = "700 9.5px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillText(`\u26A1 Ayr\u0131\u015Fma +${biOff}s`, clamp(bx + 4, pad.l + 4, w - 92), pad.t + 13);
             ctx.restore();
           }
-          let lx = w - 210;
-          MODELS.forEach((m) => {
-            const s2 = wr.series[m.key];
-            ctx.fillStyle = s2.color;
-            ctx.font = "700 10px Inter, sans-serif";
-            ctx.fillText(`\u25CF ${m.label.split(" ")[0]}`, lx, pad.t + 12);
-            lx += 64;
-          });
           const tickEvery = Math.max(1, Math.floor(indices.length / 6));
           ctx.fillStyle = "#94a3b8";
           ctx.font = "9.5px Inter, sans-serif";
@@ -21921,6 +21992,11 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         }
       }
       function closeTopOverlayFromBack() {
+        const layerPop = document.getElementById("map-layer-popover");
+        if (layerPop && !layerPop.classList.contains("hidden")) {
+          layerPop.classList.add("hidden");
+          return true;
+        }
         const exportPop = document.getElementById("export-popover");
         if (exportPop?.classList.contains("open")) {
           exportPop.classList.remove("open");
@@ -22161,6 +22237,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         }
       }
       function switchTab(tabName) {
+        hideAllChartTooltips();
         state.activeTab = tabName || "overview";
         document.querySelectorAll(".seg-tab").forEach((btn) => {
           const active = btn.dataset.tab === state.activeTab;
@@ -22632,18 +22709,34 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           if (!e.target.closest(".search-cluster")) dropdown.classList.remove("open");
         });
         const unitBtn = document.getElementById("unit-toggle-btn");
-        unitBtn.addEventListener("click", () => {
-          const next = ui.unitSystem === "metric" ? "imperial" : "metric";
-          ui.setUnitSystem(next);
-          unitBtn.textContent = next === "metric" ? "\xB0C" : "\xB0F";
-          renderAllSections();
-        });
-        document.getElementById("export-json-btn").addEventListener("click", () => {
+        if (unitBtn) {
+          unitBtn.addEventListener("click", () => {
+            const next = ui.unitSystem === "metric" ? "imperial" : "metric";
+            ui.setUnitSystem(next);
+            unitBtn.textContent = next === "metric" ? "\xB0C / \xB0F: \xB0C" : "\xB0C / \xB0F: \xB0F";
+            renderAllSections();
+            syncAndroidHomeWidget();
+          });
+        }
+        document.getElementById("export-json-btn")?.addEventListener("click", () => {
           if (state.analysis) ui.exportReport("json", state.analysis, state.routeReport, state.analog);
         });
-        document.getElementById("export-csv-btn").addEventListener("click", () => {
+        document.getElementById("export-csv-btn")?.addEventListener("click", () => {
           if (state.analysis) ui.exportReport("csv", state.analysis, state.routeReport, state.analog);
         });
+        const layersToggleBtn = document.getElementById("map-layers-toggle-btn");
+        const layerPopover = document.getElementById("map-layer-popover");
+        if (layersToggleBtn && layerPopover) {
+          layersToggleBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            layerPopover.classList.toggle("hidden");
+          });
+          document.addEventListener("click", (e) => {
+            if (!e.target.closest(".map-floating-layers")) {
+              layerPopover.classList.add("hidden");
+            }
+          });
+        }
         document.querySelectorAll(".map-layer-btn").forEach((btn) => {
           btn.addEventListener("click", () => {
             document.querySelectorAll(".map-layer-btn").forEach((b) => b.classList.remove("active"));
@@ -22651,8 +22744,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             updateMapLegend(btn.dataset.layer);
             if (radarMap) {
               radarMap.setLayer(btn.dataset.layer);
-              ui.renderRainViewerBar(radarMap.rvMeta, radarMap.activeRadarFrameIdx, btn.dataset.layer, state.timelineOffset);
             }
+            if (layerPopover) layerPopover.classList.add("hidden");
           });
         });
         document.querySelectorAll(".wind-lvl-btn").forEach((btn) => {
@@ -22685,6 +22778,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             const next = !radarMap.showIsobars;
             radarMap.setIsobars(next);
             isoBtn.classList.toggle("active", next);
+            if (layerPopover) layerPopover.classList.add("hidden");
           });
         }
         document.querySelectorAll(".sounding-mode-btn").forEach((btn) => {

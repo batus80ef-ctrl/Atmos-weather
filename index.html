@@ -40,50 +40,37 @@
       </div>
     </div>
 
-    <!-- Slim Floating Liquid Glass Top Bar -->
+    <!-- Slim 2-Row Floating Liquid Glass Top Bar -->
     <header class="glass-card floating-topbar">
-      <div class="topbar-left">
-        <button type="button" id="saved-cities-btn" class="glass-pill-btn" title="Kayıtlı Şehirler">
-          <span class="btn-ico">☰</span>
-          <span>Şehirler</span>
-        </button>
-        <button type="button" id="gps-locate-btn" class="glass-pill-btn icon-only" title="Tarayıcı GPS Konumunu Kullan">📍</button>
-      </div>
+      <div class="topbar-row-1">
+        <div class="topbar-left">
+          <button type="button" id="saved-cities-btn" class="glass-pill-btn" title="Kayıtlı Şehirler &amp; Araçlar">
+            <span class="btn-ico">☰</span>
+            <span>Şehirler</span>
+          </button>
+          <button type="button" id="gps-locate-btn" class="glass-pill-btn icon-only" title="Konumumu Kullan">📍</button>
+        </div>
 
-      <nav class="segmented-control" role="tablist" aria-label="Görünüm Sekmeleri">
-        <button type="button" class="seg-tab active" data-tab="overview" role="tab" aria-selected="true">Genel Bakış</button>
-        <button type="button" class="seg-tab" data-tab="radar" role="tab" aria-selected="false">Canlı Radar</button>
-        <button type="button" class="seg-tab" data-tab="atmosphere" role="tab" aria-selected="false">Atmosfer &amp; Savaş Odası</button>
-        <button type="button" class="seg-tab" data-tab="route" role="tab" aria-selected="false">Rota &amp; Gözcü</button>
-      </nav>
-
-      <div class="topbar-right">
         <div class="search-cluster">
           <input type="text" id="location-search-input" class="glass-input" placeholder="Şehir veya geçit ara..." autocomplete="off" />
           <div id="search-results-dropdown" class="search-results-dropdown"></div>
         </div>
+
         <div class="mode-switch-group" role="group" aria-label="Deneyim Modu">
           <button type="button" id="mode-standard-btn" class="mode-switch-btn active" data-mode="standard">Standart</button>
           <button type="button" id="mode-expert-btn" class="mode-switch-btn" data-mode="expert">Uzman</button>
         </div>
-        <button type="button" id="unit-toggle-btn" class="glass-pill-btn" title="Sıcaklık ve Hız Birimini Değiştir">°C</button>
-        <button type="button" id="topbar-ota-btn" class="glass-pill-btn version-ota-pill" title="Sürüm &amp; Güncellemeleri Denetle">v1.0.x</button>
-        <div class="export-menu-wrap">
-          <button type="button" id="export-menu-btn" class="glass-pill-btn" title="Dışa Aktar ve Ayarlar">↑</button>
-          <div id="export-popover" class="glass-card export-popover">
-            <div class="popover-meta">
-              <span id="data-source-pill" class="status-pill pill-live">Yükleniyor...</span>
-            </div>
-            <button type="button" id="export-json-btn" class="popover-item">📄 JSON Rapor İndir / Paylaş</button>
-            <button type="button" id="export-csv-btn" class="popover-item">📊 CSV Veri İndir / Paylaş</button>
-            <button type="button" id="ota-check-btn" class="popover-item">🔄 Güncellemeleri Denetle</button>
-            <button type="button" id="eco-pause-btn" class="popover-item">⏸️ Eco Mod (Animasyon)</button>
-          </div>
-        </div>
       </div>
+
+      <nav class="segmented-control" role="tablist" aria-label="Görünüm Sekmeleri">
+        <button type="button" class="seg-tab active" data-tab="overview" role="tab" aria-selected="true">Özet</button>
+        <button type="button" class="seg-tab" data-tab="radar" role="tab" aria-selected="false">Radar</button>
+        <button type="button" class="seg-tab" data-tab="atmosphere" role="tab" aria-selected="false">Atmosfer</button>
+        <button type="button" class="seg-tab" data-tab="route" role="tab" aria-selected="false">Rota</button>
+      </nav>
     </header>
 
-    <!-- Saved Cities Overlay Modal (Apple Weather List) -->
+    <!-- Saved Cities & Tools Overlay Modal (Apple Weather List) -->
     <div id="cities-drawer" class="cities-modal-backdrop" aria-hidden="true">
       <div class="glass-card cities-modal">
         <div class="cities-modal-head">
@@ -97,6 +84,14 @@
           </div>
         </div>
         <div id="saved-cities-grid" class="saved-cities-grid"></div>
+        <div class="cities-drawer-tools">
+          <span id="data-source-pill" class="status-pill pill-live">Yükleniyor...</span>
+          <button type="button" id="unit-toggle-btn" class="glass-pill-btn btn-xs" title="Sıcaklık ve Hız Birimini Değiştir">°C / °F: °C</button>
+          <button type="button" id="export-json-btn" class="glass-pill-btn btn-xs">📄 JSON</button>
+          <button type="button" id="export-csv-btn" class="glass-pill-btn btn-xs">📊 CSV</button>
+          <button type="button" id="eco-pause-btn" class="glass-pill-btn btn-xs">⏸️ Eco Mod</button>
+          <button type="button" id="topbar-ota-btn" class="glass-pill-btn version-ota-pill btn-xs" title="Sürüm &amp; Güncellemeleri Denetle">v1.0.x</button>
+        </div>
       </div>
     </div>
 
@@ -107,10 +102,10 @@
         <div class="hero-city-row">
           <h1 id="hero-location-title">İstanbul</h1>
         </div>
-        <div class="hero-verification-row">
+        <div class="hero-verification-row expert-only">
           <span id="hero-run-pill" class="hero-consensus-pill">Run --Z</span>
-          <span id="hero-mos-pill" class="hero-consensus-pill expert-only">NWP İç Tutarlılık Sapması: --°C</span>
-          <span id="hero-agreement-pill" class="hero-consensus-pill">Model Uzlaşısı: --%</span>
+          <span id="hero-mos-pill" class="hero-consensus-pill">NWP İç Tutarlılık Sapması: --°C</span>
+          <span id="hero-agreement-pill" class="hero-consensus-pill">Ensemble Uzlaşı: --%</span>
         </div>
         <p id="hero-coords" class="hero-subline">41.008°K, 28.978°D • Rakım: 39 m</p>
 
@@ -139,8 +134,8 @@
         </div>
       </section>
 
-      <!-- Adiabatic Elevation Simulation Slider -->
-      <section class="glass-card elevation-bento">
+      <!-- Adiabatic Elevation Simulation Slider (Expert Mode) -->
+      <section class="glass-card elevation-bento expert-only">
         <div class="card-head-row">
           <span class="card-kicker">⛰️ ADİYABATİK YÜKSEKLİK SİMÜLASYONU</span>
           <div class="elev-controls-right">
@@ -228,7 +223,7 @@
                   <strong id="snow-range-val">--</strong>
                   <small id="snow-net-depth" class="snow-sub-line">--</small>
                 </div>
-                <div class="snow-item crystal-item-row">
+                <div class="snow-item crystal-item-row expert-only">
                   <div id="snow-crystal-visual" class="crystal-viz-box"></div>
                   <div>
                     <span>Nakaya Kristal &amp; SLR Yoğunluğu</span>
@@ -263,7 +258,7 @@
           </div>
 
           <!-- Layered Cloud & Air Quality (EAQI) -->
-          <div class="glass-card bento-card">
+          <div class="glass-card bento-card bento-span-2">
             <div class="card-head-row">
               <span class="card-kicker">🫁 HAVA KALİTESİ &amp; BULUT KATMANI</span>
               <span id="kpi-aq" class="card-sub-meta">--</span>
@@ -271,13 +266,13 @@
             <div id="atmos-gauges-wrap" class="gauges-grid-compact"></div>
             <div class="bento-footer-stats">
               <span id="kpi-humidity">--</span>
-              <span id="kpi-humidity-sub">--</span>
-              <span id="kpi-aq-sub">--</span>
+              <span id="kpi-humidity-sub" class="expert-only">--</span>
+              <span id="kpi-aq-sub" class="expert-only">--</span>
             </div>
           </div>
 
           <!-- Sun & Moon Celestial Arc -->
-          <div class="glass-card bento-card">
+          <div class="glass-card bento-card bento-span-2">
             <div class="card-head-row">
               <span class="card-kicker">☀️ GÜNEŞ &amp; AY YAYI</span>
               <span class="card-sub-meta">Altın / Mavi Saat • UV</span>
@@ -311,25 +306,22 @@
           <div id="leaflet-map" class="leaflet-map-host"></div>
           <canvas id="windy-map-canvas"></canvas>
 
-          <!-- Floating Liquid Glass Layer Selector (Top Right) -->
+          <!-- Collapsible Floating Liquid Glass Layer Selector (Top Right) -->
           <div class="map-floating-layers">
-            <div class="map-layer-stack">
+            <div class="map-top-controls">
+              <button type="button" id="map-layers-toggle-btn" class="glass-pill-btn btn-xs">🎛️ Katmanlar</button>
+              <div class="map-zoom-controls">
+                <button type="button" id="map-zoom-in" class="glass-pill-btn icon-only">+</button>
+                <button type="button" id="map-zoom-out" class="glass-pill-btn icon-only">−</button>
+              </div>
+            </div>
+            <div id="map-layer-popover" class="map-layer-stack hidden">
               <button type="button" class="glass-pill-btn btn-xs map-layer-btn active" data-layer="radar">🌧️ Yağış Radarı</button>
               <button type="button" class="glass-pill-btn btn-xs map-layer-btn" data-layer="wind">💨 Rüzgar Akışı</button>
-              <button type="button" class="glass-pill-btn btn-xs map-layer-btn" data-layer="temp">🌡️ Sıcaklık Haritası</button>
+              <button type="button" class="glass-pill-btn btn-xs map-layer-btn" data-layer="temp">🌡️ Sıcaklık</button>
               <button type="button" class="glass-pill-btn btn-xs map-layer-btn" data-layer="snow">❄️ Kar Örtüsü</button>
               <button type="button" id="map-isobars-btn" class="glass-pill-btn btn-xs active">〰️ İzobarlar</button>
             </div>
-            <div class="map-zoom-controls">
-              <button type="button" id="map-zoom-in" class="glass-pill-btn icon-only">+</button>
-              <button type="button" id="map-zoom-out" class="glass-pill-btn icon-only">−</button>
-            </div>
-          </div>
-
-          <!-- RainViewer Past Radar Frame Player -->
-          <div id="rv-radar-bar" class="rv-radar-bar">
-            <span id="rv-frame-badge" class="rv-frame-badge">📡 RainViewer: Yükleniyor</span>
-            <input type="range" id="rv-frame-slider" min="0" max="12" step="1" value="12" title="Geçmiş Radar Kareleri" />
           </div>
 
           <!-- Floating Click-to-Inspect Point Telemetry Glass Card -->
@@ -447,11 +439,11 @@
               <thead>
                 <tr>
                   <th>Model</th>
-                  <th>Sıcaklık</th>
+                  <th>Sıc.</th>
                   <th>Yağış</th>
-                  <th>850 hPa</th>
-                  <th>48s İç Sapma</th>
-                  <th>Uzlaşı Ağırlığı</th>
+                  <th>850hPa</th>
+                  <th>Sapma</th>
+                  <th>Ağırlık</th>
                 </tr>
               </thead>
               <tbody id="model-compare-tbody"></tbody>

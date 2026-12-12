@@ -48,6 +48,12 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
 }
 
 html, body {
@@ -98,7 +104,7 @@ html, body {
   z-index: 1;
   max-width: 1260px;
   margin: 0 auto;
-  padding: calc(env(safe-area-inset-top, 24px) + 10px) 18px 96px;
+  padding: calc(env(safe-area-inset-top, 24px) + 10px) 18px 104px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -207,28 +213,46 @@ html, body {
   margin-bottom: 12px;
 }
 
-/* Floating Slim Top Bar (sole backdrop-filter: blur(8px) surface for 60fps scroll) */
+/* Floating Slim 2-Row Top Bar (sole backdrop-filter: blur(8px) surface for 60fps scroll) */
 .floating-topbar {
   position: sticky;
   top: calc(env(safe-area-inset-top, 12px) + 4px);
   z-index: 50;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 9px 14px;
-  border-radius: var(--radius-pill);
-  background: rgba(15, 23, 38, 0.82);
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 24px;
+  background: rgba(15, 23, 38, 0.84);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
 
-.topbar-left, .topbar-right, .action-cluster {
+.topbar-row-1 {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: space-between;
   gap: 7px;
+  width: 100%;
+  min-width: 0;
+}
+
+.topbar-left, .action-cluster {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cities-drawer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .glass-pill-btn {
@@ -274,39 +298,35 @@ html, body {
   font-size: 11.5px;
 }
 
-/* iOS Segmented Control */
+/* iOS 4-Column Equal-Width Segmented Control */
 .segmented-control {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
-  flex-wrap: nowrap;
-  white-space: nowrap;
+  width: 100%;
   padding: 3px;
   border-radius: var(--radius-pill);
   background: rgba(10, 15, 26, 0.56);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  gap: 2px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+  gap: 3px;
   max-width: 100%;
 }
 
-.segmented-control::-webkit-scrollbar {
-  display: none;
-}
-
 .seg-tab {
-  flex: 0 0 auto;
+  width: 100%;
   background: transparent;
   border: none;
   color: rgba(255, 255, 255, 0.72);
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
-  padding: 6px 14px;
+  padding: 6px 8px;
   border-radius: var(--radius-pill);
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
   transition: color 0.18s ease, background 0.18s ease;
 }
 
@@ -320,9 +340,11 @@ html, body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
-/* Search & Export Popover */
+/* Search & Popover */
 .search-cluster {
   position: relative;
+  flex: 1;
+  min-width: 0;
 }
 
 .glass-input {
@@ -330,21 +352,21 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #ffffff;
   border-radius: var(--radius-pill);
-  padding: 7px 14px;
+  padding: 7px 12px;
   font-family: inherit;
   font-size: 12.5px;
   outline: none;
-  width: 175px;
-  transition: border-color 0.2s, width 0.2s;
+  width: 100%;
+  min-width: 0;
+  transition: border-color 0.2s;
 }
 
 .glass-input::placeholder {
-  color: rgba(255, 255, 255, 0.48);
+  color: rgba(255, 255, 255, 0.52);
 }
 
 .glass-input:focus {
   border-color: rgba(125, 211, 252, 0.65);
-  width: 215px;
 }
 
 .input-xs {
@@ -1124,15 +1146,25 @@ html, body {
   gap: 8px;
 }
 
+.map-top-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .map-layer-stack {
   display: flex;
   flex-direction: column;
   gap: 5px;
   padding: 8px;
   border-radius: 18px;
-  background: rgba(15, 23, 38, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  background: rgba(15, 23, 38, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+}
+
+.map-layer-stack.hidden {
+  display: none;
 }
 
 .map-layer-stack .glass-pill-btn {
@@ -1326,6 +1358,7 @@ html, body {
 }
 
 .chart-box {
+  position: relative;
   width: 100%;
   max-width: 100%;
   min-height: 215px;
@@ -1591,14 +1624,14 @@ html, body {
 /* ==================== FLOATING AI ASSISTANT FAB & DRAWER ==================== */
 .ai-fab {
   position: fixed;
-  right: 16px;
-  bottom: 18px;
+  right: 14px;
+  bottom: 16px;
   z-index: 90;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -1750,13 +1783,14 @@ html, body {
   cursor: pointer;
 }
 
-/* Floating Chart Tooltip */
+/* Container-Relative Floating Chart Tooltip */
 .chart-tooltip {
-  position: fixed;
-  z-index: 999;
+  position: absolute;
+  z-index: 40;
   display: none;
-  background: rgba(15, 23, 38, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  max-width: min(240px, 90%);
+  background: rgba(15, 23, 38, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 14px;
   padding: 8px 11px;
   font-size: 11.5px;
@@ -1797,51 +1831,38 @@ html, body {
   }
 
   .app-shell {
-    padding: calc(env(safe-area-inset-top, 24px) + 10px) 12px 96px;
+    padding: calc(env(safe-area-inset-top, 24px) + 10px) 12px 104px;
     gap: 12px;
   }
 
   .floating-topbar {
-    border-radius: 22px;
-    padding: 9px 11px;
-    gap: 8px;
+    border-radius: 20px;
+    padding: 8px 10px;
+    gap: 7px;
+  }
+
+  .topbar-row-1 {
+    gap: 5px;
   }
 
   .topbar-left {
-    order: 1;
-    gap: 5px;
+    gap: 4px;
   }
 
-  .topbar-right {
-    order: 2;
-    flex: 1;
-    justify-content: flex-end;
-    min-width: 0;
-    gap: 5px;
+  #saved-cities-btn {
+    padding: 6px 10px;
+    font-size: 12px;
   }
-
-  .segmented-control {
-    order: 3;
-    width: 100%;
-    flex-basis: 100%;
-    display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    white-space: nowrap;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .segmented-control::-webkit-scrollbar { display: none; }
 
   .glass-input {
-    width: clamp(92px, 28vw, 142px);
+    width: 100%;
     padding: 7px 10px;
     font-size: 12px;
   }
 
-  .glass-input:focus {
-    width: clamp(112px, 34vw, 170px);
+  .seg-tab {
+    font-size: 11.5px;
+    padding: 6px 4px;
   }
 
   .hero-verification-row {
@@ -1874,7 +1895,6 @@ html, body {
   }
 
   .bento-main-layout,
-  .bento-grid-2,
   .grid-2,
   .grid-3,
   .snow-bento-layout,
@@ -1888,9 +1908,49 @@ html, body {
     grid-template-columns: 1fr !important;
   }
 
-  .bento-span-2 { grid-column: span 1; }
+  /* Side-by-side square Bento gauges (Wind Compass + Barometer) on mobile */
+  .bento-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px;
+  }
 
-  .chart-box,
+  .bento-span-2 { grid-column: span 2 !important; }
+
+  .bento-grid-2 .bento-card:not(.bento-span-2) {
+    padding: 12px 10px;
+  }
+
+  .bento-grid-2 .bento-card:not(.bento-span-2) .card-head-row {
+    margin-bottom: 6px;
+    gap: 2px;
+  }
+
+  .bento-grid-2 .bento-card:not(.bento-span-2) .dial-bottom-readout {
+    font-size: 13px;
+  }
+
+  .dark-table th,
+  .dark-table td {
+    padding: 6px 3px;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+
+  .timeline-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .timeline-bar input[type="range"] {
+    min-width: 0;
+    width: 100%;
+    flex: 1 1 180px;
+  }
+
+  .chart-box {
+    overflow: visible;
+  }
+
   .matrix-table-wrap,
   .table-scroll-wrap {
     overflow-x: auto;
@@ -1904,14 +1964,14 @@ html, body {
   .timeline-bar,
   .map-canvas-wrap,
   .route-mini-map-wrap {
-    margin-inline: 6px;
+    margin-inline: 4px;
   }
 
   .ai-fab {
-    right: 14px;
-    bottom: 16px;
-    width: 48px;
-    height: 48px;
+    right: 12px;
+    bottom: 14px;
+    width: 44px;
+    height: 44px;
   }
 
   .ai-drawer-panel {
@@ -1930,8 +1990,8 @@ html, body {
     font-size: 12px;
   }
   .dial-canvas {
-    width: 148px !important;
-    height: 148px !important;
+    width: 122px !important;
+    height: 122px !important;
   }
   .map-canvas-wrap {
     height: 420px;

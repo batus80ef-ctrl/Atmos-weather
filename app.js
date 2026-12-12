@@ -21,7 +21,7 @@ import { computeCelestialState } from './engine/atmosphericPhysics.js';
 import { AtmosphereRenderer } from './visuals/AtmosphereRenderer.js';
 import { WindyRadarMap } from './visuals/WindyRadarMap.js';
 import { WhatIfSimulator } from './components/WhatIfSimulator.js';
-import { DashboardUI } from './ui/dashboard.js';
+import { DashboardUI, hideAllChartTooltips } from './ui/dashboard.js';
 import {
   isNativeAndroid,
   getNativeOrWebPosition,
@@ -153,6 +153,11 @@ function pushModalHistory(modalId) {
 }
 
 function closeTopOverlayFromBack() {
+  const layerPop = document.getElementById('map-layer-popover');
+  if (layerPop && !layerPop.classList.contains('hidden')) {
+    layerPop.classList.add('hidden');
+    return true;
+  }
   const exportPop = document.getElementById('export-popover');
   if (exportPop?.classList.contains('open')) {
     exportPop.classList.remove('open');
@@ -419,6 +424,7 @@ function renderActiveTabCanvases() {
 }
 
 function switchTab(tabName) {
+  hideAllChartTooltips();
   state.activeTab = tabName || 'overview';
   document.querySelectorAll('.seg-tab').forEach((btn) => {
     const active = btn.dataset.tab === state.activeTab;
@@ -953,24 +959,41 @@ function setupUIEvents() {
     if (!e.target.closest('.search-cluster')) dropdown.classList.remove('open');
   });
 
-  // Unit toggle
+  // Unit toggle inside drawer tools
   const unitBtn = document.getElementById('unit-toggle-btn');
-  unitBtn.addEventListener('click', () => {
-    const next = ui.unitSystem === 'metric' ? 'imperial' : 'metric';
-    ui.setUnitSystem(next);
-    unitBtn.textContent = next === 'metric' ? '°C' : '°F';
-    renderAllSections();
-  });
+  if (unitBtn) {
+    unitBtn.addEventListener('click', () => {
+      const next = ui.unitSystem === 'metric' ? 'imperial' : 'metric';
+      ui.setUnitSystem(next);
+      unitBtn.textContent = next === 'metric' ? '°C / °F: °C' : '°C / °F: °F';
+      renderAllSections();
+      syncAndroidHomeWidget();
+    });
+  }
 
-  // Exports
-  document.getElementById('export-json-btn').addEventListener('click', () => {
+  // Exports inside drawer tools
+  document.getElementById('export-json-btn')?.addEventListener('click', () => {
     if (state.analysis) ui.exportReport('json', state.analysis, state.routeReport, state.analog);
   });
-  document.getElementById('export-csv-btn').addEventListener('click', () => {
+  document.getElementById('export-csv-btn')?.addEventListener('click', () => {
     if (state.analysis) ui.exportReport('csv', state.analysis, state.routeReport, state.analog);
   });
 
-  // Map Layer, Wind Altitudes (10m/850/500 hPa), Sat IR, Isobars, Zoom & Route Mode
+  // Collapsible Map Layers Popover + Layer, Wind Altitudes, Sat IR, Isobars
+  const layersToggleBtn = document.getElementById('map-layers-toggle-btn');
+  const layerPopover = document.getElementById('map-layer-popover');
+  if (layersToggleBtn && layerPopover) {
+    layersToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      layerPopover.classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.map-floating-layers')) {
+        layerPopover.classList.add('hidden');
+      }
+    });
+  }
+
   document.querySelectorAll('.map-layer-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.map-layer-btn').forEach((b) => b.classList.remove('active'));
@@ -978,8 +1001,8 @@ function setupUIEvents() {
       updateMapLegend(btn.dataset.layer);
       if (radarMap) {
         radarMap.setLayer(btn.dataset.layer);
-        ui.renderRainViewerBar(radarMap.rvMeta, radarMap.activeRadarFrameIdx, btn.dataset.layer, state.timelineOffset);
       }
+      if (layerPopover) layerPopover.classList.add('hidden');
     });
   });
 
@@ -1016,6 +1039,7 @@ function setupUIEvents() {
       const next = !radarMap.showIsobars;
       radarMap.setIsobars(next);
       isoBtn.classList.toggle('active', next);
+      if (layerPopover) layerPopover.classList.add('hidden');
     });
   }
 
