@@ -7,6 +7,32 @@
 
 import { idbGet, idbGetEntry, idbSet } from './idbCache.js';
 
+export const STANDARD_HOURLY_VARS = [
+  'temperature_2m',
+  'relative_humidity_2m',
+  'dew_point_2m',
+  'apparent_temperature',
+  'precipitation',
+  'rain',
+  'showers',
+  'snowfall',
+  'snow_depth',
+  'freezing_level_height',
+  'surface_pressure',
+  'cloud_cover',
+  'cloud_cover_low',
+  'cloud_cover_mid',
+  'cloud_cover_high',
+  'visibility',
+  'wind_speed_10m',
+  'wind_speed_80m',
+  'wind_direction_10m',
+  'wind_gusts_10m',
+  'shortwave_radiation',
+  'uv_index',
+  'precipitation_probability'
+];
+
 export const HOURLY_VARS = [
   'temperature_2m',
   'relative_humidity_2m',
@@ -677,58 +703,105 @@ function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson
  * Fetches live multi-model forecast (ECMWF, GFS, ICON) + Air Quality + 72h Hindcast + Ensemble API,
  * using IndexedDB stale-while-revalidate + 6000ms AbortController timeout + HTTP 429 cache preservation.
  */
-export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, elevationHint = null, onRevalidated = null } = {}) {
-  const key = cacheKey('mm_forecast', lat, lon);
-  const cacheEntry = !forceRefresh ? await getCacheEntryAsync(key, CACHE_TTL_MS) : null;
+export async function fetchMultiModelWeather(
+  lat,
+  lon,
+  { forceRefresh = false, elevationHint = null, onRevalidated = null, mode = 'standard' } = {}
+) {
+  const isExpert = mode === 'expert';
+  const expertKey = cacheKey('mm_forecast', lat, lon);
+  const stdKey = cacheKey('mm_std_v1', lat, lon);
+
+  // If full expert bundle is already in IndexedDB, promote from cache with 0 network overhead
+  const expertEntry = !forceRefresh ? await getCacheEntryAsync(expertKey, CACHE_TTL_MS) : null;
+  if (expertEntry?.data && !expertEntry.stale) {
+    return {
+      ...expertEntry.data,
+      detailLevel: 'expert',
+      gridResolutionLabel: expertEntry.data.gridResolutionLabel || 'ECMWF ~9 km / ICON ~7 km',
+      sourceMode: expertEntry.data.sourceMode === 'physics-fallback' ? 'physics-fallback' : 'cached-api',
+      cacheTimestamp: expertEntry.ts,
+      fromCache: true
+    };
+  }
+
+  const activeKey = isExpert ? expertKey : stdKey;
+  const cacheEntry = isExpert
+    ? expertEntry
+    : (!forceRefresh ? await getCacheEntryAsync(stdKey, CACHE_TTL_MS) : null);
 
   const latStr = String(Number(lat).toFixed(4));
   const lonStr = String(Number(lon).toFixed(4));
 
-  const params = new URLSearchParams({
-    latitude: latStr,
-    longitude: lonStr,
-    hourly: HOURLY_VARS.join(','),
-    models: MODELS.map((m) => m.id).join(','),
-    past_days: '3',
-    forecast_days: '14',
-    timezone: 'auto'
-  });
-
-  const prevParams = new URLSearchParams({
-    latitude: latStr,
-    longitude: lonStr,
-    hourly: 'temperature_2m,temperature_2m_previous_day1,surface_pressure,surface_pressure_previous_day1,wind_speed_10m,wind_speed_10m_previous_day1,precipitation,precipitation_previous_day1',
-    models: MODELS.map((m) => m.id).join(','),
-    past_days: '3',
-    forecast_days: '1',
-    timezone: 'auto'
-  });
-
-  const ensParams = new URLSearchParams({
-    latitude: latStr,
-    longitude: lonStr,
-    hourly: 'temperature_2m,precipitation,snowfall',
-    models: 'gfs_seamless',
-    forecast_days: '5',
-    timezone: 'auto'
-  });
+  const params = new URLSearchParams(
+    isExpert
+      ? {
+          latitude: latStr,
+          longitude: lonStr,
+          hourly: HOURLY_VARS.join(','),
+          models: MODELS.map((m) => m.id).join(','),
+          past_days: '3',
+          forecast_days: '14',
+          timezone: 'auto'
+        }
+      : {
+          latitude: latStr,
+          longitude: lonStr,
+          hourly: STANDARD_HOURLY_VARS.join(','),
+          past_days: '1',
+          forecast_days: '10',
+          timezone: 'auto'
+        }
+  );
 
   const aqParams = new URLSearchParams({
     latitude: latStr,
     longitude: lonStr,
     hourly: 'pm10,pm2_5,european_aqi,ozone,nitrogen_dioxide',
-    past_days: '2',
-    forecast_days: '5',
+    past_days: '1',
+    forecast_days: isExpert ? '5' : '2',
     timezone: 'auto'
   });
 
   const fetchLiveBundle = async () => {
-    const [forecastRes, aqRes, prevRes, ensRes] = await Promise.allSettled([
-      fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 1),
-      fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6000, 0),
-      fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 6000, 0),
-      fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 6000, 0)
-    ]);
+    let forecastRes;
+    let aqRes;
+    let prevRes = { status: 'rejected' };
+    let ensRes = { status: 'rejected' };
+
+    if (isExpert) {
+      const prevParams = new URLSearchParams({
+        latitude: latStr,
+        longitude: lonStr,
+        hourly: 'temperature_2m,temperature_2m_previous_day1,surface_pressure,surface_pressure_previous_day1,wind_speed_10m,wind_speed_10m_previous_day1,precipitation,precipitation_previous_day1',
+        models: MODELS.map((m) => m.id).join(','),
+        past_days: '3',
+        forecast_days: '1',
+        timezone: 'auto'
+      });
+
+      const ensParams = new URLSearchParams({
+        latitude: latStr,
+        longitude: lonStr,
+        hourly: 'temperature_2m,precipitation,snowfall',
+        models: 'gfs_seamless',
+        forecast_days: '5',
+        timezone: 'auto'
+      });
+
+      [forecastRes, aqRes, prevRes, ensRes] = await Promise.allSettled([
+        fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 1),
+        fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6000, 0),
+        fetchJsonWithRetry(`${ENDPOINTS.previousRuns}?${prevParams.toString()}`, 6000, 0),
+        fetchJsonWithRetry(`${ENDPOINTS.ensemble}?${ensParams.toString()}`, 6000, 0)
+      ]);
+    } else {
+      // Standard mode: lightweight basic forecast + air quality only (lazy heavy calls deferred)
+      [forecastRes, aqRes] = await Promise.allSettled([
+        fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 1),
+        fetchJsonWithRetry(`${ENDPOINTS.airQuality}?${aqParams.toString()}`, 6000, 0)
+      ]);
+    }
 
     if (forecastRes.status !== 'fulfilled' || !forecastRes.value?.hourly?.time?.length) {
       const err = forecastRes.status === 'rejected' ? forecastRes.reason : new Error('Forecast API unavailable');
@@ -740,7 +813,8 @@ export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, e
     const ensData = ensRes.status === 'fulfilled' ? ensRes.value : null;
 
     const bundle = normalizeMultiModelResponse(forecastRes.value, aqData, prevData, ensData, lat, lon);
-    setCached(key, bundle);
+    bundle.detailLevel = isExpert ? 'expert' : 'standard';
+    setCached(activeKey, bundle);
     return { ...bundle, fromCache: false, cacheTimestamp: Date.now() };
   };
 
@@ -750,15 +824,16 @@ export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, e
         .then((fresh) => onRevalidated(fresh))
         .catch(() => {});
     }
-    const mode = cacheEntry.data.sourceMode === 'physics-fallback'
+    const modeTag = cacheEntry.data.sourceMode === 'physics-fallback'
       ? 'physics-fallback'
       : cacheEntry.stale
       ? 'stale-cache'
       : 'cached-api';
     return {
       ...cacheEntry.data,
+      detailLevel: cacheEntry.data.detailLevel || (isExpert ? 'expert' : 'standard'),
       gridResolutionLabel: cacheEntry.data.gridResolutionLabel || 'ECMWF ~9 km / ICON ~7 km',
-      sourceMode: mode,
+      sourceMode: modeTag,
       cacheTimestamp: cacheEntry.ts,
       fromCache: true
     };
@@ -768,10 +843,11 @@ export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, e
     return await fetchLiveBundle();
   } catch (err) {
     console.warn('[WeatherService] Live API fallback activated:', err?.message);
-    const staleEntry = await getCacheEntryAsync(key, Infinity);
+    const staleEntry = await getCacheEntryAsync(activeKey, Infinity);
     if (staleEntry?.data) {
       return {
         ...staleEntry.data,
+        detailLevel: staleEntry.data.detailLevel || (isExpert ? 'expert' : 'standard'),
         gridResolutionLabel: staleEntry.data.gridResolutionLabel || 'ECMWF ~9 km / ICON ~7 km',
         sourceMode: err?.status === 429 ? 'rate-limited-cache' : 'stale-cache',
         cacheTimestamp: staleEntry.ts,
@@ -779,7 +855,12 @@ export async function fetchMultiModelWeather(lat, lon, { forceRefresh = false, e
       };
     }
     const fallback = generatePhysicsFallbackBundle(lat, lon, elevationHint);
-    return { ...fallback, gridResolutionLabel: 'ECMWF ~9 km / ICON ~7 km', fromCache: false };
+    return {
+      ...fallback,
+      detailLevel: isExpert ? 'expert' : 'standard',
+      gridResolutionLabel: 'ECMWF ~9 km / ICON ~7 km',
+      fromCache: false
+    };
   }
 }
 
@@ -827,6 +908,7 @@ export async function fetchNearestMetar(lat, lon) {
           stationId: String(best.icaoId || best.stationId || 'METAR'),
           stationName: String(best.name || best.icaoId || 'Havalimanı İstasyonu'),
           distKm: Number(bestDist.toFixed(1)),
+          stationElevM: Number.isFinite(Number(best.elev)) ? Math.round(Number(best.elev)) : null,
           tempC: Number(Number(best.temp).toFixed(1)),
           dewC: Number.isFinite(Number(best.dewp)) ? Number(Number(best.dewp).toFixed(1)) : null,
           altimHpa: Number.isFinite(Number(best.altim)) ? Number(Number(best.altim).toFixed(1)) : null,

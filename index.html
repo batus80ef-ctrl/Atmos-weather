@@ -40,28 +40,49 @@
       </div>
     </div>
 
-    <!-- Slim 2-Row Floating Liquid Glass Top Bar -->
+    <!-- Ergonomic 3-Row Floating Liquid Glass Top Bar -->
     <header class="glass-card floating-topbar">
+      <!-- Row 1: Cities + GPS (Left) | Standart/Uzman + Settings Gear (Right) -->
       <div class="topbar-row-1">
         <div class="topbar-left">
-          <button type="button" id="saved-cities-btn" class="glass-pill-btn" title="Kayıtlı Şehirler &amp; Araçlar">
+          <button type="button" id="saved-cities-btn" class="glass-pill-btn" title="Kayıtlı Şehirler">
             <span class="btn-ico">☰</span>
             <span>Şehirler</span>
           </button>
           <button type="button" id="gps-locate-btn" class="glass-pill-btn icon-only" title="Konumumu Kullan">📍</button>
         </div>
 
-        <div class="search-cluster">
-          <input type="text" id="location-search-input" class="glass-input" placeholder="Şehir veya geçit ara..." autocomplete="off" />
-          <div id="search-results-dropdown" class="search-results-dropdown"></div>
-        </div>
-
-        <div class="mode-switch-group" role="group" aria-label="Deneyim Modu">
-          <button type="button" id="mode-standard-btn" class="mode-switch-btn active" data-mode="standard">Standart</button>
-          <button type="button" id="mode-expert-btn" class="mode-switch-btn" data-mode="expert">Uzman</button>
+        <div class="topbar-right-tools">
+          <div class="mode-switch-group" role="group" aria-label="Deneyim Modu">
+            <button type="button" id="mode-standard-btn" class="mode-switch-btn active" data-mode="standard">Standart</button>
+            <button type="button" id="mode-expert-btn" class="mode-switch-btn" data-mode="expert">Uzman</button>
+          </div>
+          <div class="tools-menu-wrap">
+            <button type="button" id="tools-menu-btn" class="glass-pill-btn icon-only" title="Araçlar &amp; Ayarlar">⚙️</button>
+            <div id="tools-popover" class="glass-card tools-popover">
+              <div class="popover-meta">
+                <span id="data-source-pill" class="status-pill pill-live">Yükleniyor...</span>
+              </div>
+              <button type="button" id="unit-toggle-btn" class="popover-item">🌡️ Birim Seçimi: °C / °F (°C)</button>
+              <button type="button" id="tools-whatif-btn" class="popover-item">🧪 What-If Lab Simülatörü</button>
+              <button type="button" id="export-json-btn" class="popover-item">📄 JSON Rapor Paylaş</button>
+              <button type="button" id="export-csv-btn" class="popover-item">📊 CSV Rapor Paylaş</button>
+              <button type="button" id="eco-pause-btn" class="popover-item">⏸️ Eco Mod</button>
+              <button type="button" id="topbar-ota-btn" class="popover-item version-ota-item">🔄 Güncelleme Denetle (v1.0.x)</button>
+            </div>
+          </div>
         </div>
       </div>
 
+      <!-- Row 2: Full-width spacious search input -->
+      <div class="topbar-row-2">
+        <div class="search-cluster">
+          <input type="text" id="location-search-input" class="glass-input" placeholder="Şehir, ilçe veya dağ geçidi ara..." autocomplete="off" />
+          <div id="search-results-dropdown" class="search-results-dropdown"></div>
+        </div>
+      </div>
+
+      <!-- Row 3: 4 Equal Tabs -->
       <nav class="segmented-control" role="tablist" aria-label="Görünüm Sekmeleri">
         <button type="button" class="seg-tab active" data-tab="overview" role="tab" aria-selected="true">Özet</button>
         <button type="button" class="seg-tab" data-tab="radar" role="tab" aria-selected="false">Radar</button>
@@ -70,7 +91,7 @@
       </nav>
     </header>
 
-    <!-- Saved Cities & Tools Overlay Modal (Apple Weather List) -->
+    <!-- Saved Cities Overlay Modal (Apple Weather List) -->
     <div id="cities-drawer" class="cities-modal-backdrop" aria-hidden="true">
       <div class="glass-card cities-modal">
         <div class="cities-modal-head">
@@ -84,14 +105,6 @@
           </div>
         </div>
         <div id="saved-cities-grid" class="saved-cities-grid"></div>
-        <div class="cities-drawer-tools">
-          <span id="data-source-pill" class="status-pill pill-live">Yükleniyor...</span>
-          <button type="button" id="unit-toggle-btn" class="glass-pill-btn btn-xs" title="Sıcaklık ve Hız Birimini Değiştir">°C / °F: °C</button>
-          <button type="button" id="export-json-btn" class="glass-pill-btn btn-xs">📄 JSON</button>
-          <button type="button" id="export-csv-btn" class="glass-pill-btn btn-xs">📊 CSV</button>
-          <button type="button" id="eco-pause-btn" class="glass-pill-btn btn-xs">⏸️ Eco Mod</button>
-          <button type="button" id="topbar-ota-btn" class="glass-pill-btn version-ota-pill btn-xs" title="Sürüm &amp; Güncellemeleri Denetle">v1.0.x</button>
-        </div>
       </div>
     </div>
 
@@ -181,19 +194,19 @@
 
         <div class="bento-grid-2">
           <!-- Analog Wind Compass -->
-          <div class="glass-card bento-card">
+          <div class="glass-card bento-card dial-bento-card">
             <div class="card-head-row">
               <span class="card-kicker">🧭 RÜZGAR PUSULASI</span>
-              <span id="kpi-wind-sub" class="card-sub-meta">--</span>
             </div>
             <div class="dial-card-body">
               <canvas id="wind-compass-canvas" class="dial-canvas"></canvas>
               <div id="kpi-wind" class="dial-bottom-readout">--</div>
+              <div id="kpi-wind-sub" class="dial-sub-readout">--</div>
             </div>
           </div>
 
           <!-- Analog Barometer Dial -->
-          <div class="glass-card bento-card">
+          <div class="glass-card bento-card dial-bento-card">
             <div class="card-head-row">
               <span class="card-kicker">🌡️ BAROMETRE</span>
               <span id="kpi-pressure-sub" class="card-sub-meta">--</span>
@@ -201,7 +214,7 @@
             <div class="dial-card-body">
               <canvas id="barometer-dial-canvas" class="dial-canvas"></canvas>
               <div id="kpi-pressure" class="dial-bottom-readout">-- hPa</div>
-              <div id="baro-sensor-badge" class="baro-sensor-badge hidden"></div>
+              <div id="baro-sensor-badge" class="dial-sub-readout baro-sensor-inline hidden"></div>
             </div>
           </div>
 
@@ -347,6 +360,21 @@
 
     <!-- ==================== TAB 3: ATMOSFER & SAVAŞ ODASI ==================== -->
     <section id="tab-atmosphere" class="tab-panel">
+      <!-- Everyday Standart Atmosphere View (4 Lifestyle Comfort Cards) -->
+      <div id="standard-atmosphere-wrap" class="standard-only standard-atmo-wrap">
+        <div class="glass-card">
+          <div class="card-head-row">
+            <div>
+              <span class="card-kicker">🌤️ GÜNLÜK YAŞAM &amp; ATMOSFER KONFORU</span>
+              <div class="card-sub-meta">Yol sürüşü, basınç etkisi, spor uygunluğu ve nem konforu</div>
+            </div>
+          </div>
+          <div id="standard-atmosphere-cards" class="std-life-grid"></div>
+        </div>
+      </div>
+
+      <!-- Full Expert Atmospheric Sounding & Multi-Model War Room -->
+      <div class="expert-only expert-atmo-stack">
       <div class="grid-2">
         <div class="glass-card">
           <div class="card-head-row">
@@ -462,6 +490,7 @@
           <div class="briefing-box" id="chief-briefing-text">Brifing hazırlanıyor...</div>
         </div>
       </div>
+      </div>
     </section>
 
     <!-- ==================== TAB 4: ROTA & GÖZCÜ ==================== -->
@@ -565,12 +594,7 @@
     </section>
   </div>
 
-  <!-- Floating What-If Sensitivity Lab Button & Glass Drawer -->
-  <button type="button" id="whatif-fab-btn" class="ai-fab" title="Termodinamik What-If Hassasiyet Laboratuvarı">
-    <span class="ai-fab-orb">🧪</span>
-    <span class="fab-label">What-If Lab</span>
-  </button>
-
+  <!-- What-If Sensitivity Lab Glass Drawer (Opened via ⚙️ Tools Popover) -->
   <aside id="whatif-drawer" class="ai-drawer-backdrop" aria-hidden="true">
     <div class="glass-card ai-drawer-panel">
       <div class="ai-drawer-head">

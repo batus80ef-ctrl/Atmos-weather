@@ -104,7 +104,7 @@ html, body {
   z-index: 1;
   max-width: 1260px;
   margin: 0 auto;
-  padding: calc(env(safe-area-inset-top, 24px) + 10px) 18px 104px;
+  padding: calc(env(safe-area-inset-top, 24px) + 10px) 18px 48px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -232,12 +232,12 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
 }
 
-.topbar-left, .action-cluster {
+.topbar-left, .topbar-right-tools, .action-cluster {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
@@ -245,14 +245,34 @@ html, body {
   flex-shrink: 0;
 }
 
-.cities-drawer-tools {
+.topbar-row-2 {
+  width: 100%;
+  min-width: 0;
+}
+
+.tools-menu-wrap {
+  position: relative;
+}
+
+.tools-popover {
+  position: absolute;
+  top: 46px;
+  right: 0;
+  width: 256px;
+  max-width: min(256px, 88vw) !important;
+  padding: 10px;
+  border-radius: 20px;
+  background: rgba(15, 23, 38, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 95;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.58);
+}
+
+.tools-popover.open {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .glass-pill-btn {
@@ -340,10 +360,10 @@ html, body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
-/* Search & Popover */
+/* Full-Width Search & Popover */
 .search-cluster {
   position: relative;
-  flex: 1;
+  width: 100%;
   min-width: 0;
 }
 
@@ -352,9 +372,9 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #ffffff;
   border-radius: var(--radius-pill);
-  padding: 7px 12px;
+  padding: 8px 14px;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   outline: none;
   width: 100%;
   min-width: 0;
@@ -377,9 +397,10 @@ html, body {
 
 .search-results-dropdown {
   position: absolute;
-  top: 42px;
+  top: 44px;
+  left: 0;
   right: 0;
-  width: 290px;
+  width: 100%;
   background: rgba(15, 23, 38, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 18px;
@@ -1368,6 +1389,7 @@ html, body {
 .chart-box canvas {
   max-width: 100%;
   display: block;
+  touch-action: pan-y;
 }
 
 .windrose-wrap {
@@ -1831,7 +1853,7 @@ html, body {
   }
 
   .app-shell {
-    padding: calc(env(safe-area-inset-top, 24px) + 10px) 12px 104px;
+    padding: calc(env(safe-area-inset-top, 24px) + 10px) 12px 42px;
     gap: 12px;
   }
 
@@ -1839,6 +1861,7 @@ html, body {
     border-radius: 20px;
     padding: 8px 10px;
     gap: 7px;
+    overflow: visible !important;
   }
 
   .topbar-row-1 {
@@ -1846,7 +1869,7 @@ html, body {
   }
 
   .topbar-left {
-    gap: 4px;
+    gap: 5px;
   }
 
   #saved-cities-btn {
@@ -1856,8 +1879,8 @@ html, body {
 
   .glass-input {
     width: 100%;
-    padding: 7px 10px;
-    font-size: 12px;
+    padding: 8px 12px;
+    font-size: 13px;
   }
 
   .seg-tab {
@@ -1908,25 +1931,40 @@ html, body {
     grid-template-columns: 1fr !important;
   }
 
-  /* Side-by-side square Bento gauges (Wind Compass + Barometer) on mobile */
+  /* Side-by-side square Bento gauges (Wind Compass + Barometer) on 350px-768px */
   .bento-grid-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    gap: 12px;
+    gap: 10px;
   }
 
   .bento-span-2 { grid-column: span 2 !important; }
 
-  .bento-grid-2 .bento-card:not(.bento-span-2) {
-    padding: 12px 10px;
+  .dial-bento-card {
+    padding: 12px !important;
   }
 
-  .bento-grid-2 .bento-card:not(.bento-span-2) .card-head-row {
+  .dial-bento-card .card-head-row {
     margin-bottom: 6px;
     gap: 2px;
   }
 
-  .bento-grid-2 .bento-card:not(.bento-span-2) .dial-bottom-readout {
-    font-size: 13px;
+  .dial-canvas {
+    width: 108px !important;
+    height: 108px !important;
+  }
+
+  .dial-bottom-readout {
+    font-size: 12.5px;
+  }
+
+  .dial-sub-readout {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
   }
 
   .dark-table th,
@@ -1967,13 +2005,6 @@ html, body {
     margin-inline: 4px;
   }
 
-  .ai-fab {
-    right: 12px;
-    bottom: 14px;
-    width: 44px;
-    height: 44px;
-  }
-
   .ai-drawer-panel {
     border-radius: 24px 24px 0 0;
     height: 90vh;
@@ -1989,13 +2020,87 @@ html, body {
     padding: 7px 6px;
     font-size: 12px;
   }
-  .dial-canvas {
-    width: 122px !important;
-    height: 122px !important;
-  }
   .map-canvas-wrap {
     height: 420px;
   }
+}
+
+@media (max-width: 350px) {
+  .bento-grid-2 {
+    grid-template-columns: 1fr !important;
+  }
+  .bento-span-2 {
+    grid-column: span 1 !important;
+  }
+}
+
+body.mode-expert .standard-only {
+  display: none !important;
+}
+
+.dial-sub-readout {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: center;
+  max-width: 100%;
+}
+
+.dial-sub-readout.hidden {
+  display: none;
+}
+
+.baro-sensor-inline {
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.std-life-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 520px) {
+  .std-life-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.std-life-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 18px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.std-life-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.std-life-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-kicker);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.std-life-score {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.std-life-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 
 

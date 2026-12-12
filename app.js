@@ -85,7 +85,8 @@ const state = {
   dirtyMatrix: true,
   dirtyRoute: true,
   experienceMode: 'standard',
-  metarObs: null
+  metarObs: null,
+  loadingExpert: false
 };
 
 function hideLaunchSplashWhenReady(fromCache = false) {
@@ -156,6 +157,11 @@ function closeTopOverlayFromBack() {
   const layerPop = document.getElementById('map-layer-popover');
   if (layerPop && !layerPop.classList.contains('hidden')) {
     layerPop.classList.add('hidden');
+    return true;
+  }
+  const toolsPop = document.getElementById('tools-popover');
+  if (toolsPop?.classList.contains('open')) {
+    toolsPop.classList.remove('open');
     return true;
   }
   const exportPop = document.getElementById('export-popover');
@@ -380,18 +386,23 @@ function renderActiveTabCanvases() {
     }
     if (radarMap) radarMap.resize();
   } else if (tab === 'atmosphere') {
-    if (state.dirtyTabs.atmosphere) {
-      ui.renderVerticalSounding(state.analysis);
-      ui.renderSnowAndPrecipChart(state.analysis);
-      ui.renderWarRoomChart(state.analysis);
-      ui.renderTempEnsembleChart(state.analysis);
-      ui.renderWindRose(state.analysis);
-      ui.renderPressureHumidityChart(state.analysis);
-      if (state.analog) ui.renderHistoricalAnalog(state.analog);
-      state.dirtyTabs.atmosphere = false;
-    }
-    if (state.dirtyAnalog) {
-      loadAnalogForCurrentLocation();
+    if (state.experienceMode === 'standard') {
+      ui.renderStandardAtmosphereCards(state.analysis, state.bundle);
+    } else {
+      ensureExpertBundleLoaded();
+      if (state.dirtyTabs.atmosphere) {
+        ui.renderVerticalSounding(state.analysis);
+        ui.renderSnowAndPrecipChart(state.analysis);
+        ui.renderWarRoomChart(state.analysis);
+        ui.renderTempEnsembleChart(state.analysis);
+        ui.renderWindRose(state.analysis);
+        ui.renderPressureHumidityChart(state.analysis);
+        if (state.analog) ui.renderHistoricalAnalog(state.analog);
+        state.dirtyTabs.atmosphere = false;
+      }
+      if (state.dirtyAnalog) {
+        loadAnalogForCurrentLocation();
+      }
     }
   } else if (tab === 'route') {
     if (state.dirtyTabs.route) {
@@ -443,7 +454,7 @@ function switchTab(tabName) {
 async function refreshSavedCitiesDrawer() {
   const settled = await Promise.allSettled(
     state.savedCities.map(async (c) => {
-      const b = await fetchMultiModelWeather(c.latitude, c.longitude, { elevationHint: c.elevation });
+      const b = await fetchMultiModelWeather(c.latitude, c.longitude, { elevationHint: c.elevation, mode: 'standard' });
       const a = runAIForecastAnalysis(b, c.name, c.elevation ?? null);
       const end24 = Math.min(a.ensemble.times.length, a.nowIdx + 24);
       const temps24 = a.ensemble.temperature_2m.slice(a.nowIdx, end24);
@@ -532,6 +543,30 @@ async function loadAnalogForCurrentLocation() {
   ui.renderHistoricalAnalog(analog);
 }
 
+async function ensureExpertBundleLoaded() {
+  if (!state.location || state.bundle?.detailLevel === 'expert' || state.loadingExpert) return;
+  state.loadingExpert = true;
+  const lat = state.location.latitude;
+  const lon = state.location.longitude;
+  try {
+    const expertBundle = await fetchMultiModelWeather(lat, lon, {
+      mode: 'expert',
+      elevationHint: state.customElevation ?? state.bundle?.elevation ?? null
+    });
+    if (state.location.latitude === lat && state.location.longitude === lon && expertBundle) {
+      state.bundle = expertBundle;
+      state.analysis = runAIForecastAnalysis(expertBundle, state.location.name, state.customElevation);
+      renderAllSections();
+      syncAndroidHomeWidget();
+      if (state.activeTab === 'atmosphere' && state.dirtyAnalog) {
+        loadAnalogForCurrentLocation();
+      }
+    }
+  } finally {
+    state.loadingExpert = false;
+  }
+}
+
 async function loadLocation(lat, lon, name = null, elevationHint = null) {
   if (state.analysis) {
     state.prevLocationSnap = {
@@ -561,6 +596,7 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
 
   const bundle = await fetchMultiModelWeather(lat, lon, {
     elevationHint,
+    mode: state.experienceMode,
     onRevalidated: (freshBundle) => {
       if (!freshBundle || state.location.latitude !== lat || state.location.longitude !== lon) return;
       state.bundle = freshBundle;
@@ -584,13 +620,13 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
   renderAllSections();
   syncAndroidHomeWidget();
 
-  // Non-blocking nearest METAR station observation + model comparison
+  // Non-blocking nearest METAR station observation + model comparison (with distance & elevation delta)
   fetchNearestMetar(lat, lon)
     .then((metar) => {
       if (!metar || state.location.latitude !== lat || state.location.longitude !== lon) return;
       state.metarObs = metar;
       ui.setMetarObservation(metar);
-      ui.renderMetarStrip(metar, state.analysis?.curSnap?.temperature_2m);
+      ui.renderMetarStrip(metar, state.analysis?.curSnap?.temperature_2m, state.analysis?.ensemble?.targetElevation);
     })
     .catch(() => {});
 
@@ -600,7 +636,7 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
   if (state.activeTab === 'route') {
     refreshOperationsMatrix();
   }
-  if (state.activeTab === 'atmosphere') {
+  if (state.activeTab === 'atmosphere' && state.experienceMode === 'expert') {
     loadAnalogForCurrentLocation();
   }
   return bundle;
@@ -655,8 +691,12 @@ function setupUIEvents() {
         ui.renderSnowAndBriefing(state.analysis);
         ui.renderSectorTelemetry(state.analysis);
         if (state.metarObs) {
-          ui.renderMetarStrip(state.metarObs, state.analysis.curSnap?.temperature_2m);
+          ui.renderMetarStrip(state.metarObs, state.analysis.curSnap?.temperature_2m, state.analysis.ensemble?.targetElevation);
         }
+        renderActiveTabCanvases();
+      }
+      if (mode === 'expert') {
+        ensureExpertBundleLoaded();
       }
     });
   });
@@ -714,27 +754,28 @@ function setupUIEvents() {
     });
   }
 
-  // Export & Settings Popover
-  const exportMenuBtn = document.getElementById('export-menu-btn');
-  const exportPopover = document.getElementById('export-popover');
-  if (exportMenuBtn && exportPopover) {
-    exportMenuBtn.addEventListener('click', (e) => {
+  // ⚙️ Araçlar & Ayarlar Popover + What-If Lab Trigger
+  const toolsMenuBtn = document.getElementById('tools-menu-btn');
+  const toolsPopover = document.getElementById('tools-popover');
+  if (toolsMenuBtn && toolsPopover) {
+    toolsMenuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const willOpen = !exportPopover.classList.contains('open');
-      exportPopover.classList.toggle('open');
-      if (willOpen) pushModalHistory('export-popover');
+      const willOpen = !toolsPopover.classList.contains('open');
+      toolsPopover.classList.toggle('open');
+      if (willOpen) pushModalHistory('tools-popover');
     });
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('.export-menu-wrap')) exportPopover.classList.remove('open');
+      if (!e.target.closest('.tools-menu-wrap')) toolsPopover.classList.remove('open');
     });
   }
 
-  // Floating What-If Sensitivity Lab Drawer + Presets
-  const wiFabBtn = document.getElementById('whatif-fab-btn');
+  // What-If Sensitivity Lab Drawer (opened from ⚙️ Tools menu) + Presets
+  const wiToolsBtn = document.getElementById('tools-whatif-btn');
   const wiDrawer = document.getElementById('whatif-drawer');
   const wiDrawerClose = document.getElementById('whatif-drawer-close');
-  if (wiFabBtn && wiDrawer) {
-    wiFabBtn.addEventListener('click', () => {
+  if (wiToolsBtn && wiDrawer) {
+    wiToolsBtn.addEventListener('click', () => {
+      toolsPopover?.classList.remove('open');
       wiDrawer.classList.add('open');
       wiDrawer.setAttribute('aria-hidden', 'false');
       pushModalHistory('whatif-drawer');
@@ -827,7 +868,7 @@ function setupUIEvents() {
   const topbarOtaBtn = document.getElementById('topbar-ota-btn');
 
   if (topbarOtaBtn) {
-    topbarOtaBtn.textContent = `v${getCurrentVersionString()}`;
+    topbarOtaBtn.textContent = `🔄 Güncelleme Denetle (v${getCurrentVersionString()})`;
   }
 
   async function installUpdateNow(info) {
@@ -858,11 +899,11 @@ function setupUIEvents() {
   async function triggerOTACheck(manual = false) {
     if (otaRunning) return;
     if (manual && topbarOtaBtn) {
-      topbarOtaBtn.textContent = `v${getCurrentVersionString()} ⟳`;
+      topbarOtaBtn.textContent = `🔄 Denetleniyor (v${getCurrentVersionString()})...`;
     }
     const info = await checkForOTAUpdate();
     if (topbarOtaBtn) {
-      topbarOtaBtn.textContent = `v${getCurrentVersionString()}`;
+      topbarOtaBtn.textContent = `🔄 Güncelleme Denetle (v${getCurrentVersionString()})`;
     }
 
     if (info.available) {
@@ -901,11 +942,10 @@ function setupUIEvents() {
     otaDismissBtn.addEventListener('click', () => otaBanner.classList.add('hidden'));
   }
 
-  document.getElementById('ota-check-btn')?.addEventListener('click', () => {
-    document.getElementById('export-popover')?.classList.remove('open');
+  document.getElementById('topbar-ota-btn')?.addEventListener('click', () => {
+    toolsPopover?.classList.remove('open');
     triggerOTACheck(true);
   });
-  document.getElementById('topbar-ota-btn')?.addEventListener('click', () => triggerOTACheck(true));
 
   // Eco / Pause animations
   const ecoBtn = document.getElementById('eco-pause-btn');
@@ -913,9 +953,10 @@ function setupUIEvents() {
     ecoBtn.addEventListener('click', () => {
       state.ecoPaused = !state.ecoPaused;
       ecoBtn.classList.toggle('active', state.ecoPaused);
-      ecoBtn.textContent = state.ecoPaused ? '▶️ Canlıya Al' : '⏸️ Eco Mod (Animasyon)';
+      ecoBtn.textContent = state.ecoPaused ? '▶️ Canlıya Al' : '⏸️ Eco Mod';
       if (atmosphere) atmosphere.setPaused(state.ecoPaused);
       if (radarMap) radarMap.setPaused(state.ecoPaused);
+      toolsPopover?.classList.remove('open');
     });
   }
 
@@ -959,23 +1000,26 @@ function setupUIEvents() {
     if (!e.target.closest('.search-cluster')) dropdown.classList.remove('open');
   });
 
-  // Unit toggle inside drawer tools
+  // Unit toggle inside ⚙️ tools popover
   const unitBtn = document.getElementById('unit-toggle-btn');
   if (unitBtn) {
     unitBtn.addEventListener('click', () => {
       const next = ui.unitSystem === 'metric' ? 'imperial' : 'metric';
       ui.setUnitSystem(next);
-      unitBtn.textContent = next === 'metric' ? '°C / °F: °C' : '°C / °F: °F';
+      unitBtn.textContent = next === 'metric' ? '🌡️ Birim Seçimi: °C / °F (°C)' : '🌡️ Birim Seçimi: °C / °F (°F)';
       renderAllSections();
       syncAndroidHomeWidget();
+      toolsPopover?.classList.remove('open');
     });
   }
 
-  // Exports inside drawer tools
+  // Exports inside ⚙️ tools popover
   document.getElementById('export-json-btn')?.addEventListener('click', () => {
+    toolsPopover?.classList.remove('open');
     if (state.analysis) ui.exportReport('json', state.analysis, state.routeReport, state.analog);
   });
   document.getElementById('export-csv-btn')?.addEventListener('click', () => {
+    toolsPopover?.classList.remove('open');
     if (state.analysis) ui.exportReport('csv', state.analysis, state.routeReport, state.analog);
   });
 

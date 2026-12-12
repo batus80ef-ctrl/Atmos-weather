@@ -14,6 +14,8 @@ import { PRECIP_PHASES } from '../engine/precipitationSnowPhysics.js';
 import { exportAndShareNativeOrWeb } from '../services/nativeBridge.js';
 
 let _svgSeq = 0;
+let _isScrubbingActive = false;
+let _scrollAnchorY = typeof window !== 'undefined' ? window.scrollY : 0;
 
 export function hideAllChartTooltips() {
   if (typeof document === 'undefined') return;
@@ -24,16 +26,32 @@ export function hideAllChartTooltips() {
 
 if (typeof window !== 'undefined' && !window.__atmosTooltipGlobalBound) {
   window.__atmosTooltipGlobalBound = true;
-  window.addEventListener('scroll', hideAllChartTooltips, { passive: true });
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (_isScrubbingActive) return;
+      if (Math.abs(window.scrollY - _scrollAnchorY) >= 18) {
+        hideAllChartTooltips();
+        _scrollAnchorY = window.scrollY;
+      }
+    },
+    { passive: true }
+  );
   document.addEventListener(
     'touchstart',
     (e) => {
-      if (!e.target?.closest?.('.chart-box')) hideAllChartTooltips();
+      if (!e.target?.closest?.('.chart-box')) {
+        _isScrubbingActive = false;
+        hideAllChartTooltips();
+      }
     },
     { passive: true }
   );
   document.addEventListener('pointerdown', (e) => {
-    if (!e.target?.closest?.('.chart-box')) hideAllChartTooltips();
+    if (!e.target?.closest?.('.chart-box')) {
+      _isScrubbingActive = false;
+      hideAllChartTooltips();
+    }
   });
 }
 
@@ -264,7 +282,7 @@ export class DashboardUI {
     }
   }
 
-  renderMetarStrip(metar, modelTempC) {
+  renderMetarStrip(metar, modelTempC, targetElevationM = null) {
     const strip = document.getElementById('hero-metar-strip');
     const txt = document.getElementById('hero-metar-text');
     const raw = document.getElementById('hero-metar-raw');
@@ -280,9 +298,12 @@ export class DashboardUI {
     const diffStr = `${diffC >= 0 ? '+' : ''}${diffC.toFixed(1)}°C`;
 
     if (metar.isMetar) {
-      txt.textContent = `Gerçek İstasyon Ölçümü (METAR ${metar.stationId} • ${metar.distKm} km): ${this.fmtTemp(metar.tempC)} (Model Farkı: ${diffStr})`;
+      const hasElevDiff = metar.stationElevM !== null && metar.stationElevM !== undefined && Number.isFinite(Number(targetElevationM));
+      const elevDiff = hasElevDiff ? Math.round(Number(metar.stationElevM) - Number(targetElevationM)) : null;
+      const elevTag = elevDiff !== null ? ` • ${elevDiff >= 0 ? '+' : ''}${elevDiff} m rakım farkı` : '';
+      txt.textContent = `METAR ${metar.stationId} • ${metar.distKm} km${elevTag} — ${this.fmtTemp(metar.tempC)} (Fark: ${diffStr})`;
     } else {
-      txt.textContent = `Yüzey İstasyon Referansı (${metar.stationId}): ${this.fmtTemp(metar.tempC)} (Model Farkı: ${diffStr})`;
+      txt.textContent = `Yüzey Referansı (${metar.stationId}): ${this.fmtTemp(metar.tempC)} (Fark: ${diffStr})`;
     }
     if (raw) {
       raw.textContent = metar.rawOb ? metar.rawOb : '';
@@ -345,6 +366,7 @@ export class DashboardUI {
     if (window.getComputedStyle(parent).position === 'static') {
       parent.style.position = 'relative';
     }
+    canvas.style.touchAction = 'pan-y';
 
     let tip = parent.querySelector(':scope > .chart-tooltip');
     if (!tip) {
@@ -366,6 +388,7 @@ export class DashboardUI {
       const item = meta.items[idx];
       tip.innerHTML = meta.formatFn(item, idx);
       tip.style.display = 'block';
+      _scrollAnchorY = typeof window !== 'undefined' ? window.scrollY : 0;
       const relX = clamp(clientX - parentRect.left + 10, 6, Math.max(8, parentRect.width - 210));
       const relY = clamp(clientY - parentRect.top - 52, 6, Math.max(8, parentRect.height - 64));
       tip.style.left = `${relX}px`;
@@ -375,20 +398,112 @@ export class DashboardUI {
       }
     };
 
-    canvas.addEventListener('mousemove', (e) => updateTip(e.clientX, e.clientY));
+    const endScrub = () => {
+      canvas._isScrubbing = false;
+      _isScrubbingActive = false;
+      _scrollAnchorY = typeof window !== 'undefined' ? window.scrollY : 0;
+    };
+
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas._isScrubbing = true;
+      _isScrubbingActive = true;
+      _scrollAnchorY = typeof window !== 'undefined' ? window.scrollY : 0;
+      updateTip(e.clientX, e.clientY);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' || canvas._isScrubbing) {
+        updateTip(e.clientX, e.clientY);
+      }
+    });
+    canvas.addEventListener('pointerup', endScrub);
+    canvas.addEventListener('pointercancel', endScrub);
     canvas.addEventListener('touchstart', (e) => {
+      canvas._isScrubbing = true;
+      _isScrubbingActive = true;
+      _scrollAnchorY = typeof window !== 'undefined' ? window.scrollY : 0;
       if (e.touches[0]) updateTip(e.touches[0].clientX, e.touches[0].clientY);
     }, { passive: true });
     canvas.addEventListener('touchmove', (e) => {
       if (e.touches[0]) updateTip(e.touches[0].clientX, e.touches[0].clientY);
     }, { passive: true });
+    canvas.addEventListener('touchend', endScrub);
 
     canvas.addEventListener('mouseleave', () => {
-      tip.style.display = 'none';
+      if (!canvas._isScrubbing) tip.style.display = 'none';
     });
-    canvas.addEventListener('touchend', () => {
-      tip.style.display = 'none';
-    });
+  }
+
+  renderStandardAtmosphereCards(analysis, bundle) {
+    const grid = document.getElementById('standard-atmosphere-cards');
+    if (!grid || !analysis || !bundle) return;
+
+    const idx = analysis.nowIdx;
+    const ens = analysis.ensemble;
+    const cur = analysis.curSnap || {};
+    const sim = analysis.curSim || {};
+    const visKm = safeNum(cur.visibility, 15000) / 1000;
+    const gust = safeNum(cur.wind_gusts_10m, 15);
+    const temp = safeNum(cur.temperature_2m, 12);
+    const appTemp = safeNum(cur.apparent_temperature, temp);
+    const rh = Math.round(safeNum(cur.relative_humidity_2m, 60));
+    const dew = safeNum(cur.dew_point_2m, temp - 5);
+    const dp3h = safeNum(analysis.front?.delta3h, 0);
+    const uv = safeNum(cur.uv_index, 1);
+    const eaqi = Math.round(bundle.airQuality?.european_aqi?.[idx] ?? 24);
+    const roadIce = Math.round(safeNum(sim.blackIce?.riskScore, 0));
+
+    // 1. Yol & Sürüş Konforu
+    const driveBad = roadIce >= 50 || visKm < 1.5 || gust >= 55;
+    const driveWarn = roadIce >= 20 || visKm < 4 || gust >= 35 || safeNum(cur.precipitation, 0) > 0.3;
+    const driveScore = driveBad ? 'Dikkat (Zorlu)' : driveWarn ? 'Orta (Dikkatli)' : 'Rahat & Açık';
+    const driveDesc = driveBad
+      ? `Görüş ${visKm.toFixed(1)} km, hamle ${this.fmtSpeed(gust)}, buzlanma riski %${roadIce}. Hız düşürün.`
+      : driveWarn
+      ? `Zeminde ıslaklık/rüzgar (${this.fmtSpeed(gust)}) var. Takip mesafesini artırın.`
+      : `Görüş ${visKm.toFixed(1)} km, rüzgar ${this.fmtSpeed(gust)}. Sürüş koşulları elverişli.`;
+
+    // 2. Basınç Değişimi & Migren/Yorgunluk Etkisi
+    const absDp = Math.abs(dp3h);
+    const migScore = absDp >= 2.2 ? 'Yüksek Etki' : absDp >= 1.0 ? 'Orta Etki' : 'Düşük Etki';
+    const migTrend = dp3h <= -0.8 ? 'Hızlı basınç düşüşü' : dp3h >= 0.8 ? 'Basınç yükselişi' : 'Dengeli basınç';
+    const migDesc = `${migTrend} (${dp3h >= 0 ? '+' : ''}${dp3h.toFixed(1)} hPa / 3 saat). ${
+      absDp >= 1.5 ? 'Hassas bünyelerde baş ağrısı ve yorgunluk görülebilir.' : 'Ani basınç kaynaklı baş ağrısı riski düşük.'
+    }`;
+
+    // 3. Açık Hava & Spor Uygunluğu
+    const sportBad = safeNum(cur.precipitation, 0) >= 2.0 || gust >= 50 || temp < -4 || temp > 34 || eaqi > 75;
+    const sportMod = safeNum(cur.precipitation, 0) >= 0.3 || gust >= 32 || eaqi > 50 || uv >= 7;
+    const sportScore = sportBad ? 'Uygun Değil' : sportMod ? 'Kısıtlı Uygun' : 'İdeal Koşullar';
+    const sportDesc = `Hissedilen ${this.fmtTemp(appTemp)}, Hava Kalitesi EAQI ${eaqi}, UV ${uv.toFixed(1)}. ${
+      sportBad ? 'Kapalı alan antrenmanı önerilir.' : sportMod ? 'Rüzgar/UV etkisine karşı tedbir alın.' : 'Yürüyüş ve açık hava sporu için çok uygun.'
+    }`;
+
+    // 4. Nem & Çiy Konforu
+    const dewSpread = temp - dew;
+    const rhLabel = rh >= 82 ? 'Nemli / Boğucu' : rh <= 30 ? 'Kuru Hava' : 'Dengeli Konfor';
+    const rhDesc = `Bağıl nem %${rh}, Çiy noktası ${this.fmtTemp(dew)} (Fark ${dewSpread.toFixed(1)}°C). ${
+      rh >= 82 ? 'Cam ve aynalarda yoğuşma olabilir.' : rh <= 30 ? 'Yeterli su tüketimi önerilir.' : 'İdeal iç ve dış mekan nem dengesi.'
+    }`;
+
+    const cards = [
+      { ico: '🚗', title: 'Yol & Sürüş Konforu', score: driveScore, desc: driveDesc },
+      { ico: '🧠', title: 'Basınç & Migren Etkisi', score: migScore, desc: migDesc },
+      { ico: '🏃', title: 'Açık Hava & Spor', score: sportScore, desc: sportDesc },
+      { ico: '💧', title: 'Nem & Çiy Konforu', score: rhLabel, desc: rhDesc }
+    ];
+
+    grid.innerHTML = cards
+      .map(
+        (c) => `
+      <div class="std-life-card">
+        <div class="std-life-head">
+          <span class="std-life-title">${c.ico} ${c.title}</span>
+          <strong class="std-life-score">${c.score}</strong>
+        </div>
+        <p class="std-life-desc">${c.desc}</p>
+      </div>`
+      )
+      .join('');
   }
 
   renderHeaderMetrics(analysis, bundle, activeOffset = 0) {
@@ -482,7 +597,7 @@ export class DashboardUI {
       : `Hissedilen ${this.fmtTemp(snap.apparent)} • Yağış Olasılığı %${popNow}`;
 
     if (this.metarObs) {
-      this.renderMetarStrip(this.metarObs, snap.temp);
+      this.renderMetarStrip(this.metarObs, snap.temp, analysis.ensemble.targetElevation);
     }
 
     const elevSlider = document.getElementById('live-elev-slider');
@@ -501,22 +616,25 @@ export class DashboardUI {
     const eaqi = bundle.airQuality?.european_aqi?.[aqIdx] ?? 24;
     const pm25 = bundle.airQuality?.pm2_5?.[aqIdx] ?? 10;
 
-    document.getElementById('kpi-pressure').textContent = `${snap.press.toFixed(1)} hPa`;
-    document.getElementById('kpi-pressure-sub').textContent = `${analysis.front.delta3h >= 0 ? '+' : ''}${analysis.front.delta3h} hPa/3s`;
     const sensorBadge = document.getElementById('baro-sensor-badge');
-    if (sensorBadge) {
-      if (this.hasPressureSensor && this.sensorPressureHpa !== null) {
-        const diffP = this.sensorPressureHpa - snap.press;
-        sensorBadge.textContent = `Cihaz Sensörü (Canlı): ${this.sensorPressureHpa.toFixed(1)} hPa (${diffP >= 0 ? '+' : ''}${diffP.toFixed(1)} hPa)`;
+    document.getElementById('kpi-pressure-sub').textContent = `${analysis.front.delta3h >= 0 ? '+' : ''}${analysis.front.delta3h} hPa/3s`;
+    if (this.hasPressureSensor && this.sensorPressureHpa !== null) {
+      const diffP = this.sensorPressureHpa - snap.press;
+      document.getElementById('kpi-pressure').textContent = `Sensör: ${this.sensorPressureHpa.toFixed(1)} hPa`;
+      if (sensorBadge) {
+        sensorBadge.textContent = `Fark: ${diffP >= 0 ? '+' : ''}${diffP.toFixed(1)} hPa`;
         sensorBadge.classList.remove('hidden');
-      } else {
+      }
+    } else {
+      document.getElementById('kpi-pressure').textContent = `${snap.press.toFixed(1)} hPa`;
+      if (sensorBadge) {
         sensorBadge.classList.add('hidden');
       }
     }
-    document.getElementById('kpi-wind').innerHTML = `${this.fmtSpeed(snap.wind)} (${Math.round(snap.windDir)}°)`;
+    document.getElementById('kpi-wind').textContent = `${this.fmtSpeed(snap.wind)} (${Math.round(snap.windDir)}°)`;
     document.getElementById('kpi-wind-sub').textContent = this.experienceMode === 'expert'
-      ? `Hamle ${this.fmtSpeed(snap.gust)} • 850hPa ${this.fmtSpeed(analysis.ensemble.wind_speed_850hPa[idx])}`
-      : `Hamle ${this.fmtSpeed(snap.gust)}`;
+      ? `Hamle: ${this.fmtSpeed(snap.gust)} • 850hPa ${this.fmtSpeed(analysis.ensemble.wind_speed_850hPa[idx])}`
+      : `Hamle: ${this.fmtSpeed(snap.gust)}`;
     document.getElementById('kpi-humidity').textContent = `Nem %${Math.round(snap.rh)} • Çiy ${this.fmtTemp(snap.dew)}`;
     document.getElementById('kpi-humidity-sub').textContent = `Bulut Tabanı (LCL): ${this.fmtElev(analysis.sector.aviation.lclMeters)}`;
     document.getElementById('kpi-aq').textContent = `EAQI ${Math.round(eaqi)} • PM2.5 ${pm25}`;
