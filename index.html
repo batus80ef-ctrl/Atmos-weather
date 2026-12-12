@@ -20,7 +20,11 @@
   </div>
   <script>window.__atmosSplashStart = performance.now();</script>
 
-  <!-- Fullscreen Dynamic Atmospheric Sky Canvas -->
+  <!-- Layered CSS Atmospheric Sky Fallback (Shown instantly if WebGL context is lost/unavailable) -->
+  <div id="sky-css-fallback" class="sky-css-fallback" aria-hidden="true"></div>
+  <!-- 0.5x DPR WebGL Sky Shader Canvas -->
+  <canvas id="atmosphere-webgl-canvas" class="fullscreen-webgl-canvas" aria-hidden="true"></canvas>
+  <!-- Fullscreen Dynamic Atmospheric Overlay Canvas -->
   <canvas id="atmosphere-canvas" class="fullscreen-sky-canvas"></canvas>
   <div class="sky-scrim" aria-hidden="true"></div>
 
@@ -40,25 +44,24 @@
       </div>
     </div>
 
-    <!-- Ergonomic 3-Row Floating Liquid Glass Top Bar -->
+    <!-- Ergonomic 2-Row Floating Liquid Glass Top Bar (44px Touch Targets) -->
     <header class="glass-card floating-topbar">
-      <!-- Row 1: Cities + GPS (Left) | Standart/Uzman + Settings Gear (Right) -->
+      <!-- Row 1: Cities + Flexible Search + GPS + Settings Gear -->
       <div class="topbar-row-1">
-        <div class="topbar-left">
-          <button type="button" id="saved-cities-btn" class="glass-pill-btn" title="Kayıtlı Şehirler">
-            <span class="btn-ico">☰</span>
-            <span>Şehirler</span>
-          </button>
-          <button type="button" id="gps-locate-btn" class="glass-pill-btn icon-only" title="Konumumu Kullan">📍</button>
+        <button type="button" id="saved-cities-btn" class="glass-pill-btn touch-44" title="Kayıtlı Şehirler" aria-label="Kayıtlı Şehirler">
+          <span class="btn-ico">☰</span>
+          <span class="cities-btn-label">Şehirler</span>
+        </button>
+
+        <div class="search-cluster">
+          <input type="text" id="location-search-input" class="glass-input" placeholder="🔍 Şehir / Geçit Ara..." autocomplete="off" />
+          <div id="search-results-dropdown" class="search-results-dropdown"></div>
         </div>
 
-        <div class="topbar-right-tools">
-          <div class="mode-switch-group" role="group" aria-label="Deneyim Modu">
-            <button type="button" id="mode-standard-btn" class="mode-switch-btn active" data-mode="standard">Standart</button>
-            <button type="button" id="mode-expert-btn" class="mode-switch-btn" data-mode="expert">Uzman</button>
-          </div>
+        <div class="topbar-actions-right">
+          <button type="button" id="gps-locate-btn" class="glass-pill-btn icon-only touch-44" title="Konumumu Kullan" aria-label="Konumumu Kullan">📍</button>
           <div class="tools-menu-wrap">
-            <button type="button" id="tools-menu-btn" class="glass-pill-btn icon-only" title="Araçlar &amp; Ayarlar">⚙️</button>
+            <button type="button" id="tools-menu-btn" class="glass-pill-btn icon-only touch-44" title="Araçlar &amp; Ayarlar" aria-label="Araçlar ve Ayarlar">⚙️</button>
             <div id="tools-popover" class="glass-card tools-popover">
               <div class="popover-meta">
                 <span id="data-source-pill" class="status-pill pill-live">Yükleniyor...</span>
@@ -69,20 +72,17 @@
               <button type="button" id="export-csv-btn" class="popover-item">📊 CSV Rapor Paylaş</button>
               <button type="button" id="eco-pause-btn" class="popover-item">⏸️ Eco Mod</button>
               <button type="button" id="topbar-ota-btn" class="popover-item version-ota-item">🔄 Güncelleme Denetle (v1.0.x)</button>
+              <div class="tools-version-footer" id="tools-version-footer">
+                <div id="ota-version-line" class="tools-ver-line">Arayüz (OTA): v1.0.--</div>
+                <div id="native-version-line" class="tools-ver-line muted">APK Çekirdeği: --</div>
+                <div id="apk-upgrade-hint" class="tools-ver-hint hidden">Native özellikler için yeni APK önerilir</div>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Row 2: Full-width spacious search input -->
-      <div class="topbar-row-2">
-        <div class="search-cluster">
-          <input type="text" id="location-search-input" class="glass-input" placeholder="Şehir, ilçe veya dağ geçidi ara..." autocomplete="off" />
-          <div id="search-results-dropdown" class="search-results-dropdown"></div>
-        </div>
-      </div>
-
-      <!-- Row 3: 4 Equal Tabs -->
+      <!-- Row 2: 4 Equal Tabs -->
       <nav class="segmented-control" role="tablist" aria-label="Görünüm Sekmeleri">
         <button type="button" class="seg-tab active" data-tab="overview" role="tab" aria-selected="true">Özet</button>
         <button type="button" class="seg-tab" data-tab="radar" role="tab" aria-selected="false">Radar</button>
@@ -112,6 +112,12 @@
     <main id="tab-overview" class="tab-panel active">
       <!-- Centered Apple Weather Hero -->
       <section class="apple-hero">
+        <div class="hero-mode-strip">
+          <div class="mode-switch-group" role="group" aria-label="Deneyim Modu">
+            <button type="button" id="mode-standard-btn" class="mode-switch-btn active" data-mode="standard">Standart</button>
+            <button type="button" id="mode-expert-btn" class="mode-switch-btn" data-mode="expert">Uzman</button>
+          </div>
+        </div>
         <div class="hero-city-row">
           <h1 id="hero-location-title">İstanbul</h1>
         </div>

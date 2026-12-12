@@ -12,9 +12,17 @@
 import { clamp } from '../services/weatherService.js';
 
 export class AtmosphereRenderer {
-  constructor(canvas) {
+  constructor(canvas, webglCanvas = null) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    this.webglCanvas = webglCanvas || document.getElementById('atmosphere-webgl-canvas');
+    this.gl = null;
+    this.glProgram = null;
+    this.glUniforms = {};
+    this.webglReady = false;
+    this.webglLost = false;
+    this.viewportLocked = false;
+    this._lockedRect = null;
     this.rafId = null;
     this.lastTs = 0;
     this.paused = false;
@@ -81,9 +89,14 @@ export class AtmosphereRenderer {
           cancelAnimationFrame(this.rafId);
           this.rafId = null;
         }
-      } else if (this.inViewport && !this.rafId) {
-        this.lastTs = 0;
-        this.start();
+      } else {
+        if (this.webglCanvas && this.gl && (this.gl.isContextLost?.() || this.webglLost)) {
+          this._attemptWebGLRestore();
+        }
+        if (this.inViewport && !this.rafId) {
+          this.lastTs = 0;
+          this.start();
+        }
       }
     };
     document.addEventListener('visibilitychange', this._visHandler);
@@ -107,7 +120,237 @@ export class AtmosphereRenderer {
       this._io.observe(this.canvas);
     }
 
+    this._initWebGLSky();
     this.resize();
+  }
+
+  _initWebGLSky() {
+    if (!this.webglCanvas) return;
+
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this.webglLost = true;
+      this.webglReady = false;
+      this.glProgram = null;
+      this._enableCssSkyFallback(true);
+    };
+
+    this._onContextRestored = () => {
+      this.webglLost = false;
+      const ok = this._compileWebGLShaderProgram();
+      this.webglReady = ok;
+      if (ok) {
+        this._enableCssSkyFallback(false);
+        this._resizeWebGL();
+        this._renderWebGLSky(performance.now() / 1000);
+      } else {
+        this._enableCssSkyFallback(true);
+      }
+    };
+
+    this.webglCanvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    this.webglCanvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+
+    try {
+      this.gl = this.webglCanvas.getContext('webgl', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: 'low-power'
+      });
+    } catch {
+      this.gl = null;
+    }
+
+    if (!this.gl || this.gl.isContextLost()) {
+      this._enableCssSkyFallback(true);
+      return;
+    }
+
+    this.webglReady = this._compileWebGLShaderProgram();
+    this._enableCssSkyFallback(!this.webglReady);
+  }
+
+  _attemptWebGLRestore() {
+    if (!this.gl) return;
+    if (!this.gl.isContextLost()) {
+      const ok = this._compileWebGLShaderProgram();
+      this.webglReady = ok;
+      this.webglLost = !ok;
+      this._enableCssSkyFallback(!ok);
+      if (ok) this._resizeWebGL();
+      return;
+    }
+    this._enableCssSkyFallback(true);
+    try {
+      const ext = this.gl.getExtension('WEBGL_lose_context');
+      if (ext && typeof ext.restoreContext === 'function') {
+        ext.restoreContext();
+      }
+    } catch {
+      // Hardware declined context restore; layered CSS gradient remains active
+    }
+  }
+
+  _compileWebGLShaderProgram() {
+    const gl = this.gl;
+    if (!gl || gl.isContextLost()) return false;
+
+    const vsSrc = `
+      attribute vec2 aPos;
+      varying vec2 vUv;
+      void main() {
+        vUv = aPos * 0.5 + 0.5;
+        gl_Position = vec4(aPos, 0.0, 1.0);
+      }
+    `;
+    const fsSrc = `
+      precision mediump float;
+      varying vec2 vUv;
+      uniform vec3 uTop;
+      uniform vec3 uMid;
+      uniform vec3 uHor;
+      uniform vec2 uSunUv;
+      uniform float uSunIntensity;
+      uniform float uTime;
+      void main() {
+        float y = clamp(vUv.y, 0.0, 1.0);
+        vec3 col = y > 0.45
+          ? mix(uMid, uTop, smoothstep(0.45, 1.0, y))
+          : mix(uHor, uMid, smoothstep(0.0, 0.45, y));
+        float dist = distance(vUv, uSunUv);
+        float glow = exp(-dist * 3.6) * uSunIntensity;
+        col += vec3(1.0, 0.72, 0.42) * glow * 0.28;
+        float subtleWave = sin(vUv.x * 5.0 + uTime * 0.12) * 0.008;
+        gl_FragColor = vec4(clamp(col + subtleWave, 0.0, 1.0), 1.0);
+      }
+    `;
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return false;
+
+    const prog = gl.createProgram();
+    if (!prog) return false;
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return false;
+    }
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(prog, 'aPos');
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+    this.glProgram = prog;
+    this.glUniforms = {
+      uTop: gl.getUniformLocation(prog, 'uTop'),
+      uMid: gl.getUniformLocation(prog, 'uMid'),
+      uHor: gl.getUniformLocation(prog, 'uHor'),
+      uSunUv: gl.getUniformLocation(prog, 'uSunUv'),
+      uSunIntensity: gl.getUniformLocation(prog, 'uSunIntensity'),
+      uTime: gl.getUniformLocation(prog, 'uTime')
+    };
+    return true;
+  }
+
+  _enableCssSkyFallback(active) {
+    document.body?.classList.toggle('sky-css-fallback-active', Boolean(active));
+    if (this.webglCanvas) {
+      this.webglCanvas.style.opacity = active ? '0' : '1';
+    }
+    if (active) {
+      const overcast = clamp(
+        Math.max(this.state.cloudLow, this.state.cloudMid * 0.85, this.state.cloudHigh * 0.5) / 100,
+        0,
+        1
+      );
+      this._syncCssFallback(this._skyColors(this.state.sunAltDeg, overcast));
+    }
+  }
+
+  _syncCssFallback(sky) {
+    const root = document.documentElement;
+    if (!root) return;
+    root.style.setProperty('--sky-fallback-top', sky.top);
+    root.style.setProperty('--sky-fallback-mid', sky.mid);
+    root.style.setProperty('--sky-fallback-hor', sky.hor);
+  }
+
+  _resizeWebGL() {
+    if (!this.webglCanvas || !this.gl || !this.width || !this.height) return;
+    const baseDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const webglDpr = Math.max(0.5, baseDpr * 0.5);
+    this.webglCanvas.width = Math.max(160, Math.floor(this.width * webglDpr));
+    this.webglCanvas.height = Math.max(120, Math.floor(this.height * webglDpr));
+    this.gl.viewport(0, 0, this.webglCanvas.width, this.webglCanvas.height);
+  }
+
+  _renderWebGLSky(timeSec, sky) {
+    const gl = this.gl;
+    if (!gl || !this.webglReady || !this.glProgram || gl.isContextLost()) return false;
+    const rgb = sky?.rgb || { top: [12, 22, 52], mid: [22, 36, 72], hor: [34, 54, 96] };
+    gl.useProgram(this.glProgram);
+    gl.uniform3f(this.glUniforms.uTop, rgb.top[0] / 255, rgb.top[1] / 255, rgb.top[2] / 255);
+    gl.uniform3f(this.glUniforms.uMid, rgb.mid[0] / 255, rgb.mid[1] / 255, rgb.mid[2] / 255);
+    gl.uniform3f(this.glUniforms.uHor, rgb.hor[0] / 255, rgb.hor[1] / 255, rgb.hor[2] / 255);
+    const sx = clamp((this.state.sunAzDeg - 60) / 240, 0.12, 0.88);
+    const sy = 1 - clamp(0.84 - (this.state.sunAltDeg / 65) * 0.72, 0.10, 0.88);
+    gl.uniform2f(this.glUniforms.uSunUv, sx, sy);
+    const sunInt = this.state.sunAltDeg > -6 ? clamp((this.state.sunAltDeg + 6) / 20, 0, 1) : 0;
+    gl.uniform1f(this.glUniforms.uSunIntensity, sunInt);
+    gl.uniform1f(this.glUniforms.uTime, timeSec || 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return true;
+  }
+
+  setViewportLock(locked) {
+    if (locked && !this.viewportLocked) {
+      const w = Math.max(320, window.innerWidth || this.width || 360);
+      const h = Math.max(480, window.innerHeight || this.height || 720);
+      this._lockedRect = { width: w, height: h };
+      this.viewportLocked = true;
+      if (this.canvas) {
+        this.canvas.style.height = `${h}px`;
+        this.canvas.style.bottom = 'auto';
+      }
+      if (this.webglCanvas) {
+        this.webglCanvas.style.height = `${h}px`;
+        this.webglCanvas.style.bottom = 'auto';
+      }
+    } else if (!locked && this.viewportLocked) {
+      this.viewportLocked = false;
+      this._lockedRect = null;
+      if (this.canvas) {
+        this.canvas.style.height = '';
+        this.canvas.style.bottom = '';
+      }
+      if (this.webglCanvas) {
+        this.webglCanvas.style.height = '';
+        this.webglCanvas.style.bottom = '';
+      }
+      this.resize();
+    }
   }
 
   _initClouds() {
@@ -147,7 +390,7 @@ export class AtmosphereRenderer {
   }
 
   resize() {
-    if (!this.canvas) return;
+    if (!this.canvas || this.viewportLocked) return;
     const isFixedFull = window.getComputedStyle(this.canvas).position === 'fixed';
     const rect = !isFixedFull && this.canvas.parentElement
       ? this.canvas.parentElement.getBoundingClientRect()
@@ -159,6 +402,7 @@ export class AtmosphereRenderer {
     this.canvas.width = Math.floor(this.width * dpr);
     this.canvas.height = Math.floor(this.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this._resizeWebGL();
   }
 
   updateState(nextState) {
@@ -192,6 +436,10 @@ export class AtmosphereRenderer {
     document.removeEventListener('visibilitychange', this._visHandler);
     window.removeEventListener('resize', this._resizeHandler);
     window.removeEventListener('scroll', this._scrollHandler);
+    if (this.webglCanvas) {
+      this.webglCanvas.removeEventListener('webglcontextlost', this._onContextLost);
+      this.webglCanvas.removeEventListener('webglcontextrestored', this._onContextRestored);
+    }
   }
 
   _skyColors(sunAlt, overcastFrac) {
@@ -230,7 +478,8 @@ export class AtmosphereRenderer {
     return {
       top: `rgb(${sTop.join(',')})`,
       mid: `rgb(${sMid.join(',')})`,
-      hor: `rgb(${sHor.join(',')})`
+      hor: `rgb(${sHor.join(',')})`,
+      rgb: { top: sTop, mid: sMid, hor: sHor }
     };
   }
 
@@ -592,13 +841,21 @@ export class AtmosphereRenderer {
       1
     );
     const sky = this._skyColors(this.state.sunAltDeg, overcast);
+    const renderedByWebGL = !this.webglLost && this._renderWebGLSky(timeSec, sky);
 
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, sky.top);
-    grad.addColorStop(0.55, sky.mid);
-    grad.addColorStop(1, sky.hor);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    if (renderedByWebGL) {
+      ctx.clearRect(0, 0, w, h);
+    } else {
+      this._syncCssFallback(sky);
+      this._enableCssSkyFallback(true);
+      ctx.clearRect(0, 0, w, h);
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, sky.top);
+      grad.addColorStop(0.55, sky.mid);
+      grad.addColorStop(1, sky.hor);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
 
     this._drawCelestial(ctx, w, h, timeSec);
     this._drawClouds(ctx, w, h, dt);

@@ -184,6 +184,35 @@ export function updateNativeWidget({ city, temp, condition, precip, updatedTime,
   return false;
 }
 
+export function syncNativeLocation(lat, lon, cityName) {
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.syncLocation === 'function') {
+      bridge.syncLocation(Number(lat) || 41.0082, Number(lon) || 28.9784, String(cityName || 'Seçili Konum'));
+      return true;
+    }
+  } catch {
+    // Ignore on non-Android web environments
+  }
+  return false;
+}
+
+export function getNativeApkVersionInfo() {
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.getNativeVersionName === 'function' && typeof bridge.getNativeVersionCode === 'function') {
+      const versionName = String(bridge.getNativeVersionName() || '');
+      const versionCode = Number(bridge.getNativeVersionCode() || 0);
+      if (versionName || versionCode > 0) {
+        return { isNative: true, versionName: versionName || `1.0.${versionCode}`, versionCode };
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return { isNative: isNativeAndroid(), versionName: null, versionCode: null };
+}
+
 export async function hideNativeSplash(fadeOutDuration = 350) {
   if (!isNativeAndroid()) return;
   try {

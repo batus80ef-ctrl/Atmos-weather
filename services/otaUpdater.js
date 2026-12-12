@@ -16,6 +16,11 @@ const RELEASES_LATEST_API = 'https://api.github.com/repos/batus80ef-ctrl/Atmos-w
 const OTA_BUILD_KEY = 'atmos_ota_build_number';
 
 export const APP_BUILD_NUMBER = Number(window.__ATMOS_BUILD__?.buildNumber || 1);
+let lastRemoteOtaMeta = null;
+
+export function getLastRemoteOtaMeta() {
+  return lastRemoteOtaMeta;
+}
 
 function uint8ToBase64(u8) {
   let binary = '';
@@ -109,6 +114,10 @@ export async function checkForOTAUpdate() {
 
     const curBuild = getCurrentBuildNumber();
     const nextBuild = Number(meta.buildNumber);
+    lastRemoteOtaMeta = {
+      buildNumber: nextBuild,
+      version: meta.version || `1.0.${nextBuild}`
+    };
     if (nextBuild > curBuild) {
       return {
         available: true,
@@ -120,7 +129,13 @@ export async function checkForOTAUpdate() {
       };
     }
 
-    return { available: false, currentBuild: curBuild, latestBuild: nextBuild, upToDate: true };
+    return {
+      available: false,
+      currentBuild: curBuild,
+      latestBuild: nextBuild,
+      remoteVersion: meta.version || `1.0.${nextBuild}`,
+      upToDate: true
+    };
   } catch (err) {
     return { available: false, reason: err?.message || 'Offline' };
   }

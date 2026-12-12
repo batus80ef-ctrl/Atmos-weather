@@ -27,7 +27,7 @@ import org.json.JSONObject;
 
 public class WeatherAlertWorker extends Worker {
 
-    private static final String CHANNEL_ID = "atmos_weather_alerts";
+    private static final String CHANNEL_ID = "atmos_critical_alerts";
 
     public WeatherAlertWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -40,7 +40,8 @@ public class WeatherAlertWorker extends Worker {
         SharedPreferences prefs = ctx.getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
         double lat = Double.longBitsToDouble(prefs.getLong("last_lat_bits", Double.doubleToLongBits(41.0082)));
         double lon = Double.longBitsToDouble(prefs.getLong("last_lon_bits", Double.doubleToLongBits(28.9784)));
-        String city = prefs.getString("widget_city", "İstanbul");
+        String rawCity = prefs.getString("widget_city", "İstanbul");
+        String city = (rawCity == null || rawCity.trim().isEmpty()) ? "Seçili Konum" : rawCity.trim();
 
         HttpURLConnection conn = null;
         try {
@@ -112,17 +113,17 @@ public class WeatherAlertWorker extends Worker {
                 if (t <= 0.0 && rh >= 85.0) {
                     alertKey = "blackice";
                     alertTitle = "Gizli Buzlanma Uyarısı — " + city;
-                    alertBody = String.format(Locale.US, "Önümüzdeki 6 saatte %.1f°C ve %%%.0f nem ile gizli buzlanma riski.", t, rh);
+                    alertBody = String.format(Locale.US, "%s için önümüzdeki 6 saatte %.1f°C ve %%%.0f nem ile gizli buzlanma riski.", city, t, rh);
                     break;
                 } else if (gust >= 60.0) {
                     alertKey = "wind";
                     alertTitle = "Şiddetli Rüzgar Hamlesi — " + city;
-                    alertBody = String.format(Locale.US, "%.0f km/sa hızında sert rüzgar hamlesi bekleniyor.", gust);
+                    alertBody = String.format(Locale.US, "%s çevresinde %.0f km/sa hızında sert rüzgar hamlesi bekleniyor.", city, gust);
                     break;
                 } else if (snow >= 1.5 || precip >= 8.0) {
                     alertKey = "precip";
                     alertTitle = (snow >= 1.5 ? "Yoğun Kar Uyarısı — " : "Şiddetli Yağış Uyarısı — ") + city;
-                    alertBody = String.format(Locale.US, "Saatlik %.1f cm kar / %.1f mm yağış bekleniyor.", snow, precip);
+                    alertBody = String.format(Locale.US, "%s için saatlik %.1f cm kar / %.1f mm yağış bekleniyor.", city, snow, precip);
                     break;
                 }
             }
@@ -158,10 +159,11 @@ public class WeatherAlertWorker extends Worker {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_ID,
-                    "Gemini Atmos Hava Uyarıları",
-                    NotificationManager.IMPORTANCE_DEFAULT
+                    "Gemini Atmos Kritik Uyarılar",
+                    NotificationManager.IMPORTANCE_HIGH
             );
             ch.setDescription("Gizli buzlanma, şiddetli hamle ve yoğun yağış alarmları");
+            ch.enableVibration(true);
             nm.createNotificationChannel(ch);
         }
 
@@ -179,7 +181,7 @@ public class WeatherAlertWorker extends Worker {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(pi)
                 .setAutoCancel(true);
 

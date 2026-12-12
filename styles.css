@@ -67,7 +67,43 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Fullscreen Dynamic Atmospheric Sky Canvas */
+/* Layered CSS Atmospheric Sky Fallback + 0.5x DPR WebGL Shader + 2D Particle Overlay */
+:root {
+  --sky-fallback-top: #0b1633;
+  --sky-fallback-mid: #162b56;
+  --sky-fallback-hor: #28477e;
+}
+
+.sky-css-fallback {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  background:
+    radial-gradient(circle at 74% 22%, rgba(255, 200, 130, 0.16) 0%, transparent 48%),
+    radial-gradient(circle at 20% 80%, rgba(56, 189, 248, 0.14) 0%, transparent 55%),
+    linear-gradient(180deg, var(--sky-fallback-top) 0%, var(--sky-fallback-mid) 54%, var(--sky-fallback-hor) 100%);
+}
+
+body.sky-css-fallback-active .sky-css-fallback {
+  opacity: 1;
+}
+
+.fullscreen-webgl-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+  transition: opacity 0.2s ease;
+}
+
 .fullscreen-sky-canvas {
   position: fixed;
   inset: 0;
@@ -237,7 +273,7 @@ html, body {
   min-width: 0;
 }
 
-.topbar-left, .topbar-right-tools, .action-cluster {
+.topbar-actions-right, .action-cluster {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
@@ -245,9 +281,45 @@ html, body {
   flex-shrink: 0;
 }
 
-.topbar-row-2 {
-  width: 100%;
-  min-width: 0;
+.touch-44 {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.tools-version-footer {
+  margin-top: 4px;
+  padding: 8px 10px 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tools-ver-line {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+  letter-spacing: 0.01em;
+}
+
+.tools-ver-line.muted {
+  color: rgba(255, 255, 255, 0.62);
+  font-weight: 500;
+}
+
+.tools-ver-hint {
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 8px;
+  padding: 4px 7px;
+}
+
+.tools-ver-hint.hidden {
+  display: none;
 }
 
 .tools-menu-wrap {
@@ -308,8 +380,10 @@ html, body {
 }
 
 .glass-pill-btn.icon-only {
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
 }
 
@@ -360,10 +434,11 @@ html, body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
-/* Full-Width Search & Popover */
+/* Flexible Search & Popover */
 .search-cluster {
   position: relative;
-  width: 100%;
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
 }
 
@@ -510,6 +585,13 @@ html, body {
   flex-direction: column;
   align-items: center;
   gap: 6px;
+}
+
+.hero-mode-strip {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 4px;
 }
 
 .hero-city-row {
@@ -1865,22 +1947,33 @@ html, body {
   }
 
   .topbar-row-1 {
-    gap: 5px;
+    gap: 6px;
   }
 
-  .topbar-left {
-    gap: 5px;
+  .topbar-actions-right {
+    gap: 6px;
   }
 
   #saved-cities-btn {
-    padding: 6px 10px;
+    padding: 0 11px;
     font-size: 12px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .glass-input {
     width: 100%;
     padding: 8px 12px;
     font-size: 13px;
+  }
+
+  .search-results-dropdown {
+    left: -50px;
+    right: -96px;
+    width: auto;
+    max-width: calc(100vw - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .seg-tab {
@@ -2107,6 +2200,23 @@ body.mode-expert .standard-only {
 /* ==================== STANDART / UZMAN EXPERIENCE MODES & NATIVE METAR/SENSOR BADGES ==================== */
 body.mode-standard .expert-only {
   display: none !important;
+}
+
+@media (max-width: 479px) {
+  .cities-btn-label {
+    display: none;
+  }
+
+  #saved-cities-btn {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+}
+
+.hero-mode-strip .mode-switch-group {
+  background: rgba(15, 23, 38, 0.56);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .mode-switch-group {

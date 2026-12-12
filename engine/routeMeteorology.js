@@ -156,6 +156,73 @@ function buildCorridorFromOSRMGeometry(osrmRoute) {
 }
 
 /**
+ * Linearly interpolates missing, null, or NaN elevation values along a corridor.
+ */
+function interpolateCorridorElevations(rawElevations, fallbackElev = 200) {
+  if (!Array.isArray(rawElevations) || rawElevations.length === 0) return [];
+  const out = rawElevations.map((v) => {
+    const n = Number(v);
+    return v !== null && v !== undefined && Number.isFinite(n) ? n : null;
+  });
+
+  const firstValid = out.findIndex((v) => v !== null);
+  if (firstValid === -1) return out.map(() => fallbackElev);
+
+  for (let i = 0; i < firstValid; i++) out[i] = out[firstValid];
+
+  let lastValid = firstValid;
+  for (let i = firstValid + 1; i < out.length; i++) {
+    if (out[i] !== null) {
+      const span = i - lastValid;
+      if (span > 1) {
+        const startVal = out[lastValid];
+        const endVal = out[i];
+        for (let k = 1; k < span; k++) {
+          out[lastValid + k] = startVal + ((endVal - startVal) * k) / span;
+        }
+      }
+      lastValid = i;
+    }
+  }
+  for (let i = lastValid + 1; i < out.length; i++) out[i] = out[lastValid];
+  return out;
+}
+
+/**
+ * Finds nearest finite numeric neighbors in a time-series array and linearly interpolates missing slots.
+ */
+function safeSeriesValueAt(arr, idx, defVal = 0) {
+  if (!Array.isArray(arr) || arr.length === 0) return defVal;
+  const direct = arr[idx];
+  if (direct !== null && direct !== undefined && Number.isFinite(Number(direct))) {
+    return Number(direct);
+  }
+  let leftIdx = -1;
+  for (let i = idx - 1; i >= 0; i--) {
+    if (arr[i] !== null && arr[i] !== undefined && Number.isFinite(Number(arr[i]))) {
+      leftIdx = i;
+      break;
+    }
+  }
+  let rightIdx = -1;
+  for (let i = idx + 1; i < arr.length; i++) {
+    if (arr[i] !== null && arr[i] !== undefined && Number.isFinite(Number(arr[i]))) {
+      rightIdx = i;
+      break;
+    }
+  }
+  if (leftIdx !== -1 && rightIdx !== -1) {
+    const t = (idx - leftIdx) / Math.max(1, rightIdx - leftIdx);
+    const lVal = Number(arr[leftIdx]);
+    const rVal = Number(arr[rightIdx]);
+    return lVal + (rVal - lVal) * t;
+  }
+  if (leftIdx !== -1) return Number(arr[leftIdx]);
+  if (rightIdx !== -1) return Number(arr[rightIdx]);
+  return defVal;
+}
+
+/**
  * Performs a 54-point dense elevation scan along the OSRM highway polyline to
  * lock the highest summit passes and steepest slopes into our corridor sample stations.
  */
@@ -163,7 +230,7 @@ async function buildPassLockedCorridor(osrmRoute) {
   const base = buildCorridorFromOSRMGeometry(osrmRoute);
   const fullPts = base.fullPts || [];
   if (fullPts.length < 4) {
-    const elevs = await fetchElevations(base.waypoints);
+    const elevs = interpolateCorridorElevations(await fetchElevations(base.waypoints), 200);
     return { displayPath: base.displayPath, waypoints: base.waypoints, elevations: elevs };
   }
 
@@ -188,7 +255,8 @@ async function buildPassLockedCorridor(osrmRoute) {
     });
   }
 
-  const sweepElevs = await fetchElevations(sweepPts);
+  const rawSweepElevs = await fetchElevations(sweepPts);
+  const sweepElevs = interpolateCorridorElevations(rawSweepElevs, 200);
 
   // Detect highest summit & local pass peaks + steepest grade points
   const locked = [];
@@ -238,8 +306,9 @@ async function buildPassLockedCorridor(osrmRoute) {
     isSteepSlope: Boolean(pt.isSteepSlope)
   }));
 
-  // Fetch clean aligned elevations matching finalWaypoints indices
-  const finalElevations = await fetchElevations(finalWaypoints);
+  // Fetch clean aligned elevations matching finalWaypoints indices with NaN/null gap interpolation
+  const rawFinalElevations = await fetchElevations(finalWaypoints);
+  const finalElevations = interpolateCorridorElevations(rawFinalElevations, 200);
   return { displayPath: base.displayPath, waypoints: finalWaypoints, elevations: finalElevations };
 }
 
@@ -277,14 +346,14 @@ function getInterpolatedHourlySnapshot(wpWeather, targetMs) {
 
   const lerpKey = (key, defVal = 0) => {
     const arr = h[key];
-    if (!Array.isArray(arr)) return defVal;
-    const a = safeNum(arr[idx0], defVal);
-    const b = safeNum(arr[idx1], a);
+    if (!Array.isArray(arr) || arr.length === 0) return defVal;
+    const a = safeSeriesValueAt(arr, idx0, defVal);
+    const b = safeSeriesValueAt(arr, idx1, a);
     return a + (b - a) * frac;
   };
 
-  const wd0 = safeNum(h.wind_direction_10m?.[idx0], 220);
-  const wd1 = safeNum(h.wind_direction_10m?.[idx1], wd0);
+  const wd0 = safeSeriesValueAt(h.wind_direction_10m, idx0, 220);
+  const wd1 = safeSeriesValueAt(h.wind_direction_10m, idx1, wd0);
   const dDiff = ((wd1 - wd0 + 540) % 360) - 180;
   const windDirDeg = Math.round((wd0 + dDiff * frac + 360) % 360);
 
@@ -362,15 +431,69 @@ export function evaluateRouteForDeparture(corridorContext, departureMs, vehicleK
   let riskSum = 0;
   let maxSegRisk = 0;
 
+  const cleanElevations = interpolateCorridorElevations(elevations, 200);
+
   let curEtaMs = departureMs;
   let totalWeatherAdjustedSec = 0;
+
+  const isValidWpWeather = (wx) => Array.isArray(wx?.times) && wx.times.length > 0 && wx.hourly;
+  const resolveWaypointWeatherSnapshot = (idx, targetMs, fallbackElev) => {
+    const directWx = corridorWeather[idx];
+    if (isValidWpWeather(directWx)) {
+      return {
+        snap: getInterpolatedHourlySnapshot(directWx, targetMs),
+        refGridElev: safeNum(directWx.gridElevation, fallbackElev)
+      };
+    }
+    let leftIdx = -1;
+    for (let j = idx - 1; j >= 0; j--) {
+      if (isValidWpWeather(corridorWeather[j])) { leftIdx = j; break; }
+    }
+    let rightIdx = -1;
+    for (let j = idx + 1; j < corridorWeather.length; j++) {
+      if (isValidWpWeather(corridorWeather[j])) { rightIdx = j; break; }
+    }
+    if (leftIdx !== -1 && rightIdx !== -1) {
+      const sL = getInterpolatedHourlySnapshot(corridorWeather[leftIdx], targetMs);
+      const sR = getInterpolatedHourlySnapshot(corridorWeather[rightIdx], targetMs);
+      const t = (idx - leftIdx) / Math.max(1, rightIdx - leftIdx);
+      const blended = {};
+      for (const k of Object.keys(sL)) {
+        if (k === 'wind_direction_10m') {
+          const dDiff = ((sR[k] - sL[k] + 540) % 360) - 180;
+          blended[k] = Math.round((sL[k] + dDiff * t + 360) % 360);
+        } else {
+          blended[k] = sL[k] + (sR[k] - sL[k]) * t;
+        }
+      }
+      const gL = safeNum(corridorWeather[leftIdx].gridElevation, fallbackElev);
+      const gR = safeNum(corridorWeather[rightIdx].gridElevation, gL);
+      return { snap: blended, refGridElev: gL + (gR - gL) * t };
+    }
+    if (leftIdx !== -1) {
+      return {
+        snap: getInterpolatedHourlySnapshot(corridorWeather[leftIdx], targetMs),
+        refGridElev: safeNum(corridorWeather[leftIdx].gridElevation, fallbackElev)
+      };
+    }
+    if (rightIdx !== -1) {
+      return {
+        snap: getInterpolatedHourlySnapshot(corridorWeather[rightIdx], targetMs),
+        refGridElev: safeNum(corridorWeather[rightIdx].gridElevation, fallbackElev)
+      };
+    }
+    return {
+      snap: getInterpolatedHourlySnapshot({ times: ['1970-01-01T00:00'], hourly: {} }, targetMs),
+      refGridElev: fallbackElev
+    };
+  };
 
   const waypoints = [];
   for (let i = 0; i < baseWaypoints.length; i++) {
     const wp = baseWaypoints[i];
-    const elev = Math.round(safeNum(elevations[i], 200));
-    const prevElev = Math.round(safeNum(elevations[Math.max(0, i - 1)], elev));
-    const nextElev = Math.round(safeNum(elevations[Math.min(baseWaypoints.length - 1, i + 1)], elev));
+    const elev = Math.round(safeNum(cleanElevations[i], 200));
+    const prevElev = Math.round(safeNum(cleanElevations[Math.max(0, i - 1)], elev));
+    const nextElev = Math.round(safeNum(cleanElevations[Math.min(baseWaypoints.length - 1, i + 1)], elev));
     const spanKm = (i === 0 || i === baseWaypoints.length - 1) ? segKm : segKm * 2;
     const routeSlope = safeDiv(nextElev - prevElev, spanKm * 1000, 0);
     const gradePct = Number((routeSlope * 100).toFixed(2));
@@ -380,9 +503,7 @@ export function evaluateRouteForDeparture(corridorContext, departureMs, vehicleK
     const etaLabel = `${String(etaDate.getHours()).padStart(2, '0')}:${String(etaDate.getMinutes()).padStart(2, '0')}`;
     const etaFull = `${String(etaDate.getDate()).padStart(2, '0')}.${String(etaDate.getMonth() + 1).padStart(2, '0')} ${etaLabel}`;
 
-    const wx = corridorWeather[i];
-    const snap = getInterpolatedHourlySnapshot(wx, etaMs);
-    const refGridElev = safeNum(wx?.gridElevation, elev);
+    const { snap, refGridElev } = resolveWaypointWeatherSnapshot(i, etaMs, elev);
     const lapseInfo = computeDynamicLapseRate(snap);
 
     // Windward orographic boost vs Leeward Föhn modulation along real road tangent bearing

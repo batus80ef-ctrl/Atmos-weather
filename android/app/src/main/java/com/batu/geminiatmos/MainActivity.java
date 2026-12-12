@@ -1,6 +1,8 @@
 package com.batu.geminiatmos;
 
 import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -54,6 +56,29 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         @JavascriptInterface
         public float getPressureHpa() {
             return hasPressureSensor ? latestPressureHpa : -1.0f;
+        }
+
+        @JavascriptInterface
+        public String getNativeVersionName() {
+            return BuildConfig.VERSION_NAME;
+        }
+
+        @JavascriptInterface
+        public int getNativeVersionCode() {
+            return BuildConfig.VERSION_CODE;
+        }
+
+        @JavascriptInterface
+        public void syncLocation(double lat, double lon, String cityName) {
+            if (!Double.isFinite(lat) || !Double.isFinite(lon)) return;
+            SharedPreferences prefs = appCtx.getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = prefs.edit()
+                    .putLong("last_lat_bits", Double.doubleToLongBits(lat))
+                    .putLong("last_lon_bits", Double.doubleToLongBits(lon));
+            if (cityName != null && !cityName.trim().isEmpty()) {
+                editor.putString("widget_city", cityName.trim());
+            }
+            editor.apply();
         }
 
         @JavascriptInterface
@@ -201,6 +226,9 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             hasPressureSensor = (pressureSensor != null);
         }
 
+        // Ensure high-priority Android 8+ notification channel exists at launch
+        createCriticalNotificationChannel();
+
         // Request POST_NOTIFICATIONS runtime permission on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -224,6 +252,22 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             );
         } catch (Exception ignored) {
             // Do not crash launch if WorkManager fails on restricted ROMs
+        }
+    }
+
+    private void createCriticalNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                NotificationChannel ch = new NotificationChannel(
+                        "atmos_critical_alerts",
+                        "Gemini Atmos Kritik Uyarılar",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                ch.setDescription("Gizli buzlanma, şiddetli hamle ve yoğun yağış alarmları");
+                ch.enableVibration(true);
+                nm.createNotificationChannel(ch);
+            }
         }
     }
 

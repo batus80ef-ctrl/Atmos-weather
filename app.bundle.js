@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T10:41:35.055Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T10:52:09.697Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -3284,11 +3284,67 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     }
     return { displayPath, fullPts, waypoints, totalDistanceKm: Number(totalDistanceKm.toFixed(1)) };
   }
+  function interpolateCorridorElevations(rawElevations, fallbackElev = 200) {
+    if (!Array.isArray(rawElevations) || rawElevations.length === 0) return [];
+    const out = rawElevations.map((v) => {
+      const n = Number(v);
+      return v !== null && v !== void 0 && Number.isFinite(n) ? n : null;
+    });
+    const firstValid = out.findIndex((v) => v !== null);
+    if (firstValid === -1) return out.map(() => fallbackElev);
+    for (let i2 = 0; i2 < firstValid; i2++) out[i2] = out[firstValid];
+    let lastValid = firstValid;
+    for (let i2 = firstValid + 1; i2 < out.length; i2++) {
+      if (out[i2] !== null) {
+        const span = i2 - lastValid;
+        if (span > 1) {
+          const startVal = out[lastValid];
+          const endVal = out[i2];
+          for (let k = 1; k < span; k++) {
+            out[lastValid + k] = startVal + (endVal - startVal) * k / span;
+          }
+        }
+        lastValid = i2;
+      }
+    }
+    for (let i2 = lastValid + 1; i2 < out.length; i2++) out[i2] = out[lastValid];
+    return out;
+  }
+  function safeSeriesValueAt(arr, idx, defVal = 0) {
+    if (!Array.isArray(arr) || arr.length === 0) return defVal;
+    const direct = arr[idx];
+    if (direct !== null && direct !== void 0 && Number.isFinite(Number(direct))) {
+      return Number(direct);
+    }
+    let leftIdx = -1;
+    for (let i2 = idx - 1; i2 >= 0; i2--) {
+      if (arr[i2] !== null && arr[i2] !== void 0 && Number.isFinite(Number(arr[i2]))) {
+        leftIdx = i2;
+        break;
+      }
+    }
+    let rightIdx = -1;
+    for (let i2 = idx + 1; i2 < arr.length; i2++) {
+      if (arr[i2] !== null && arr[i2] !== void 0 && Number.isFinite(Number(arr[i2]))) {
+        rightIdx = i2;
+        break;
+      }
+    }
+    if (leftIdx !== -1 && rightIdx !== -1) {
+      const t = (idx - leftIdx) / Math.max(1, rightIdx - leftIdx);
+      const lVal = Number(arr[leftIdx]);
+      const rVal = Number(arr[rightIdx]);
+      return lVal + (rVal - lVal) * t;
+    }
+    if (leftIdx !== -1) return Number(arr[leftIdx]);
+    if (rightIdx !== -1) return Number(arr[rightIdx]);
+    return defVal;
+  }
   async function buildPassLockedCorridor(osrmRoute) {
     const base = buildCorridorFromOSRMGeometry(osrmRoute);
     const fullPts = base.fullPts || [];
     if (fullPts.length < 4) {
-      const elevs = await fetchElevations(base.waypoints);
+      const elevs = interpolateCorridorElevations(await fetchElevations(base.waypoints), 200);
       return { displayPath: base.displayPath, waypoints: base.waypoints, elevations: elevs };
     }
     const sweepCount = clamp(Math.min(54, fullPts.length), 18, 54);
@@ -3311,7 +3367,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         roadBearingDeg: Math.round(bearingDegBetween(backPt.lat, backPt.lon, fwdPt.lat, fwdPt.lon))
       });
     }
-    const sweepElevs = await fetchElevations(sweepPts);
+    const rawSweepElevs = await fetchElevations(sweepPts);
+    const sweepElevs = interpolateCorridorElevations(rawSweepElevs, 200);
     const locked = [];
     let absMaxIdx = 0;
     for (let i2 = 1; i2 < sweepPts.length; i2++) {
@@ -3354,7 +3411,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       isLockedSummit: Boolean(pt.isLockedSummit),
       isSteepSlope: Boolean(pt.isSteepSlope)
     }));
-    const finalElevations = await fetchElevations(finalWaypoints);
+    const rawFinalElevations = await fetchElevations(finalWaypoints);
+    const finalElevations = interpolateCorridorElevations(rawFinalElevations, 200);
     return { displayPath: base.displayPath, waypoints: finalWaypoints, elevations: finalElevations };
   }
   function getInterpolatedHourlySnapshot(wpWeather, targetMs) {
@@ -3387,13 +3445,13 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     const idx1 = Math.min(times.length - 1, idx0 + 1);
     const lerpKey = (key, defVal = 0) => {
       const arr = h[key];
-      if (!Array.isArray(arr)) return defVal;
-      const a = safeNum(arr[idx0], defVal);
-      const b = safeNum(arr[idx1], a);
+      if (!Array.isArray(arr) || arr.length === 0) return defVal;
+      const a = safeSeriesValueAt(arr, idx0, defVal);
+      const b = safeSeriesValueAt(arr, idx1, a);
       return a + (b - a) * frac;
     };
-    const wd0 = safeNum(h.wind_direction_10m?.[idx0], 220);
-    const wd1 = safeNum(h.wind_direction_10m?.[idx1], wd0);
+    const wd0 = safeSeriesValueAt(h.wind_direction_10m, idx0, 220);
+    const wd1 = safeSeriesValueAt(h.wind_direction_10m, idx1, wd0);
     const dDiff = (wd1 - wd0 + 540) % 360 - 180;
     const windDirDeg = Math.round((wd0 + dDiff * frac + 360) % 360);
     return {
@@ -3461,14 +3519,72 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     let viaductCount = 0;
     let riskSum = 0;
     let maxSegRisk = 0;
+    const cleanElevations = interpolateCorridorElevations(elevations, 200);
     let curEtaMs = departureMs;
     let totalWeatherAdjustedSec = 0;
+    const isValidWpWeather = (wx) => Array.isArray(wx?.times) && wx.times.length > 0 && wx.hourly;
+    const resolveWaypointWeatherSnapshot = (idx, targetMs, fallbackElev) => {
+      const directWx = corridorWeather[idx];
+      if (isValidWpWeather(directWx)) {
+        return {
+          snap: getInterpolatedHourlySnapshot(directWx, targetMs),
+          refGridElev: safeNum(directWx.gridElevation, fallbackElev)
+        };
+      }
+      let leftIdx = -1;
+      for (let j = idx - 1; j >= 0; j--) {
+        if (isValidWpWeather(corridorWeather[j])) {
+          leftIdx = j;
+          break;
+        }
+      }
+      let rightIdx = -1;
+      for (let j = idx + 1; j < corridorWeather.length; j++) {
+        if (isValidWpWeather(corridorWeather[j])) {
+          rightIdx = j;
+          break;
+        }
+      }
+      if (leftIdx !== -1 && rightIdx !== -1) {
+        const sL = getInterpolatedHourlySnapshot(corridorWeather[leftIdx], targetMs);
+        const sR = getInterpolatedHourlySnapshot(corridorWeather[rightIdx], targetMs);
+        const t = (idx - leftIdx) / Math.max(1, rightIdx - leftIdx);
+        const blended = {};
+        for (const k of Object.keys(sL)) {
+          if (k === "wind_direction_10m") {
+            const dDiff = (sR[k] - sL[k] + 540) % 360 - 180;
+            blended[k] = Math.round((sL[k] + dDiff * t + 360) % 360);
+          } else {
+            blended[k] = sL[k] + (sR[k] - sL[k]) * t;
+          }
+        }
+        const gL = safeNum(corridorWeather[leftIdx].gridElevation, fallbackElev);
+        const gR = safeNum(corridorWeather[rightIdx].gridElevation, gL);
+        return { snap: blended, refGridElev: gL + (gR - gL) * t };
+      }
+      if (leftIdx !== -1) {
+        return {
+          snap: getInterpolatedHourlySnapshot(corridorWeather[leftIdx], targetMs),
+          refGridElev: safeNum(corridorWeather[leftIdx].gridElevation, fallbackElev)
+        };
+      }
+      if (rightIdx !== -1) {
+        return {
+          snap: getInterpolatedHourlySnapshot(corridorWeather[rightIdx], targetMs),
+          refGridElev: safeNum(corridorWeather[rightIdx].gridElevation, fallbackElev)
+        };
+      }
+      return {
+        snap: getInterpolatedHourlySnapshot({ times: ["1970-01-01T00:00"], hourly: {} }, targetMs),
+        refGridElev: fallbackElev
+      };
+    };
     const waypoints = [];
     for (let i2 = 0; i2 < baseWaypoints.length; i2++) {
       const wp = baseWaypoints[i2];
-      const elev = Math.round(safeNum(elevations[i2], 200));
-      const prevElev = Math.round(safeNum(elevations[Math.max(0, i2 - 1)], elev));
-      const nextElev = Math.round(safeNum(elevations[Math.min(baseWaypoints.length - 1, i2 + 1)], elev));
+      const elev = Math.round(safeNum(cleanElevations[i2], 200));
+      const prevElev = Math.round(safeNum(cleanElevations[Math.max(0, i2 - 1)], elev));
+      const nextElev = Math.round(safeNum(cleanElevations[Math.min(baseWaypoints.length - 1, i2 + 1)], elev));
       const spanKm = i2 === 0 || i2 === baseWaypoints.length - 1 ? segKm : segKm * 2;
       const routeSlope = safeDiv(nextElev - prevElev, spanKm * 1e3, 0);
       const gradePct = Number((routeSlope * 100).toFixed(2));
@@ -3476,9 +3592,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       const etaDate = new Date(etaMs);
       const etaLabel = `${String(etaDate.getHours()).padStart(2, "0")}:${String(etaDate.getMinutes()).padStart(2, "0")}`;
       const etaFull = `${String(etaDate.getDate()).padStart(2, "0")}.${String(etaDate.getMonth() + 1).padStart(2, "0")} ${etaLabel}`;
-      const wx = corridorWeather[i2];
-      const snap = getInterpolatedHourlySnapshot(wx, etaMs);
-      const refGridElev = safeNum(wx?.gridElevation, elev);
+      const { snap, refGridElev } = resolveWaypointWeatherSnapshot(i2, etaMs, elev);
       const lapseInfo = computeDynamicLapseRate(snap);
       const windTowardRad = toRad((snap.wind_direction_10m + 180) % 360);
       const roadBearingRad = toRad(wp.roadBearingDeg);
@@ -3850,9 +3964,17 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     "visuals/AtmosphereRenderer.js"() {
       init_weatherService();
       AtmosphereRenderer = class {
-        constructor(canvas) {
+        constructor(canvas, webglCanvas = null) {
           this.canvas = canvas;
           this.ctx = canvas.getContext("2d");
+          this.webglCanvas = webglCanvas || document.getElementById("atmosphere-webgl-canvas");
+          this.gl = null;
+          this.glProgram = null;
+          this.glUniforms = {};
+          this.webglReady = false;
+          this.webglLost = false;
+          this.viewportLocked = false;
+          this._lockedRect = null;
           this.rafId = null;
           this.lastTs = 0;
           this.paused = false;
@@ -3911,9 +4033,14 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
                 cancelAnimationFrame(this.rafId);
                 this.rafId = null;
               }
-            } else if (this.inViewport && !this.rafId) {
-              this.lastTs = 0;
-              this.start();
+            } else {
+              if (this.webglCanvas && this.gl && (this.gl.isContextLost?.() || this.webglLost)) {
+                this._attemptWebGLRestore();
+              }
+              if (this.inViewport && !this.rafId) {
+                this.lastTs = 0;
+                this.start();
+              }
             }
           };
           document.addEventListener("visibilitychange", this._visHandler);
@@ -3935,7 +4062,216 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             );
             this._io.observe(this.canvas);
           }
+          this._initWebGLSky();
           this.resize();
+        }
+        _initWebGLSky() {
+          if (!this.webglCanvas) return;
+          this._onContextLost = (e) => {
+            e.preventDefault();
+            this.webglLost = true;
+            this.webglReady = false;
+            this.glProgram = null;
+            this._enableCssSkyFallback(true);
+          };
+          this._onContextRestored = () => {
+            this.webglLost = false;
+            const ok = this._compileWebGLShaderProgram();
+            this.webglReady = ok;
+            if (ok) {
+              this._enableCssSkyFallback(false);
+              this._resizeWebGL();
+              this._renderWebGLSky(performance.now() / 1e3);
+            } else {
+              this._enableCssSkyFallback(true);
+            }
+          };
+          this.webglCanvas.addEventListener("webglcontextlost", this._onContextLost, false);
+          this.webglCanvas.addEventListener("webglcontextrestored", this._onContextRestored, false);
+          try {
+            this.gl = this.webglCanvas.getContext("webgl", {
+              alpha: false,
+              antialias: false,
+              depth: false,
+              stencil: false,
+              powerPreference: "low-power"
+            });
+          } catch {
+            this.gl = null;
+          }
+          if (!this.gl || this.gl.isContextLost()) {
+            this._enableCssSkyFallback(true);
+            return;
+          }
+          this.webglReady = this._compileWebGLShaderProgram();
+          this._enableCssSkyFallback(!this.webglReady);
+        }
+        _attemptWebGLRestore() {
+          if (!this.gl) return;
+          if (!this.gl.isContextLost()) {
+            const ok = this._compileWebGLShaderProgram();
+            this.webglReady = ok;
+            this.webglLost = !ok;
+            this._enableCssSkyFallback(!ok);
+            if (ok) this._resizeWebGL();
+            return;
+          }
+          this._enableCssSkyFallback(true);
+          try {
+            const ext = this.gl.getExtension("WEBGL_lose_context");
+            if (ext && typeof ext.restoreContext === "function") {
+              ext.restoreContext();
+            }
+          } catch {
+          }
+        }
+        _compileWebGLShaderProgram() {
+          const gl = this.gl;
+          if (!gl || gl.isContextLost()) return false;
+          const vsSrc = `
+      attribute vec2 aPos;
+      varying vec2 vUv;
+      void main() {
+        vUv = aPos * 0.5 + 0.5;
+        gl_Position = vec4(aPos, 0.0, 1.0);
+      }
+    `;
+          const fsSrc = `
+      precision mediump float;
+      varying vec2 vUv;
+      uniform vec3 uTop;
+      uniform vec3 uMid;
+      uniform vec3 uHor;
+      uniform vec2 uSunUv;
+      uniform float uSunIntensity;
+      uniform float uTime;
+      void main() {
+        float y = clamp(vUv.y, 0.0, 1.0);
+        vec3 col = y > 0.45
+          ? mix(uMid, uTop, smoothstep(0.45, 1.0, y))
+          : mix(uHor, uMid, smoothstep(0.0, 0.45, y));
+        float dist = distance(vUv, uSunUv);
+        float glow = exp(-dist * 3.6) * uSunIntensity;
+        col += vec3(1.0, 0.72, 0.42) * glow * 0.28;
+        float subtleWave = sin(vUv.x * 5.0 + uTime * 0.12) * 0.008;
+        gl_FragColor = vec4(clamp(col + subtleWave, 0.0, 1.0), 1.0);
+      }
+    `;
+          const compile = (type, src) => {
+            const sh = gl.createShader(type);
+            if (!sh) return null;
+            gl.shaderSource(sh, src);
+            gl.compileShader(sh);
+            if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+              gl.deleteShader(sh);
+              return null;
+            }
+            return sh;
+          };
+          const vs = compile(gl.VERTEX_SHADER, vsSrc);
+          const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+          if (!vs || !fs) return false;
+          const prog = gl.createProgram();
+          if (!prog) return false;
+          gl.attachShader(prog, vs);
+          gl.attachShader(prog, fs);
+          gl.linkProgram(prog);
+          gl.deleteShader(vs);
+          gl.deleteShader(fs);
+          if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+            gl.deleteProgram(prog);
+            return false;
+          }
+          const buf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+          const aPos = gl.getAttribLocation(prog, "aPos");
+          gl.enableVertexAttribArray(aPos);
+          gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+          this.glProgram = prog;
+          this.glUniforms = {
+            uTop: gl.getUniformLocation(prog, "uTop"),
+            uMid: gl.getUniformLocation(prog, "uMid"),
+            uHor: gl.getUniformLocation(prog, "uHor"),
+            uSunUv: gl.getUniformLocation(prog, "uSunUv"),
+            uSunIntensity: gl.getUniformLocation(prog, "uSunIntensity"),
+            uTime: gl.getUniformLocation(prog, "uTime")
+          };
+          return true;
+        }
+        _enableCssSkyFallback(active) {
+          document.body?.classList.toggle("sky-css-fallback-active", Boolean(active));
+          if (this.webglCanvas) {
+            this.webglCanvas.style.opacity = active ? "0" : "1";
+          }
+          if (active) {
+            const overcast = clamp(
+              Math.max(this.state.cloudLow, this.state.cloudMid * 0.85, this.state.cloudHigh * 0.5) / 100,
+              0,
+              1
+            );
+            this._syncCssFallback(this._skyColors(this.state.sunAltDeg, overcast));
+          }
+        }
+        _syncCssFallback(sky) {
+          const root = document.documentElement;
+          if (!root) return;
+          root.style.setProperty("--sky-fallback-top", sky.top);
+          root.style.setProperty("--sky-fallback-mid", sky.mid);
+          root.style.setProperty("--sky-fallback-hor", sky.hor);
+        }
+        _resizeWebGL() {
+          if (!this.webglCanvas || !this.gl || !this.width || !this.height) return;
+          const baseDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const webglDpr = Math.max(0.5, baseDpr * 0.5);
+          this.webglCanvas.width = Math.max(160, Math.floor(this.width * webglDpr));
+          this.webglCanvas.height = Math.max(120, Math.floor(this.height * webglDpr));
+          this.gl.viewport(0, 0, this.webglCanvas.width, this.webglCanvas.height);
+        }
+        _renderWebGLSky(timeSec, sky) {
+          const gl = this.gl;
+          if (!gl || !this.webglReady || !this.glProgram || gl.isContextLost()) return false;
+          const rgb = sky?.rgb || { top: [12, 22, 52], mid: [22, 36, 72], hor: [34, 54, 96] };
+          gl.useProgram(this.glProgram);
+          gl.uniform3f(this.glUniforms.uTop, rgb.top[0] / 255, rgb.top[1] / 255, rgb.top[2] / 255);
+          gl.uniform3f(this.glUniforms.uMid, rgb.mid[0] / 255, rgb.mid[1] / 255, rgb.mid[2] / 255);
+          gl.uniform3f(this.glUniforms.uHor, rgb.hor[0] / 255, rgb.hor[1] / 255, rgb.hor[2] / 255);
+          const sx = clamp((this.state.sunAzDeg - 60) / 240, 0.12, 0.88);
+          const sy = 1 - clamp(0.84 - this.state.sunAltDeg / 65 * 0.72, 0.1, 0.88);
+          gl.uniform2f(this.glUniforms.uSunUv, sx, sy);
+          const sunInt = this.state.sunAltDeg > -6 ? clamp((this.state.sunAltDeg + 6) / 20, 0, 1) : 0;
+          gl.uniform1f(this.glUniforms.uSunIntensity, sunInt);
+          gl.uniform1f(this.glUniforms.uTime, timeSec || 0);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          return true;
+        }
+        setViewportLock(locked) {
+          if (locked && !this.viewportLocked) {
+            const w = Math.max(320, window.innerWidth || this.width || 360);
+            const h = Math.max(480, window.innerHeight || this.height || 720);
+            this._lockedRect = { width: w, height: h };
+            this.viewportLocked = true;
+            if (this.canvas) {
+              this.canvas.style.height = `${h}px`;
+              this.canvas.style.bottom = "auto";
+            }
+            if (this.webglCanvas) {
+              this.webglCanvas.style.height = `${h}px`;
+              this.webglCanvas.style.bottom = "auto";
+            }
+          } else if (!locked && this.viewportLocked) {
+            this.viewportLocked = false;
+            this._lockedRect = null;
+            if (this.canvas) {
+              this.canvas.style.height = "";
+              this.canvas.style.bottom = "";
+            }
+            if (this.webglCanvas) {
+              this.webglCanvas.style.height = "";
+              this.webglCanvas.style.bottom = "";
+            }
+            this.resize();
+          }
         }
         _initClouds() {
           this.clouds = [];
@@ -3971,7 +4307,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this.paused = Boolean(paused);
         }
         resize() {
-          if (!this.canvas) return;
+          if (!this.canvas || this.viewportLocked) return;
           const isFixedFull = window.getComputedStyle(this.canvas).position === "fixed";
           const rect = !isFixedFull && this.canvas.parentElement ? this.canvas.parentElement.getBoundingClientRect() : { width: window.innerWidth, height: window.innerHeight };
           const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -3981,6 +4317,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           this.canvas.width = Math.floor(this.width * dpr);
           this.canvas.height = Math.floor(this.height * dpr);
           this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          this._resizeWebGL();
         }
         updateState(nextState) {
           Object.assign(this.state, nextState);
@@ -4011,6 +4348,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           document.removeEventListener("visibilitychange", this._visHandler);
           window.removeEventListener("resize", this._resizeHandler);
           window.removeEventListener("scroll", this._scrollHandler);
+          if (this.webglCanvas) {
+            this.webglCanvas.removeEventListener("webglcontextlost", this._onContextLost);
+            this.webglCanvas.removeEventListener("webglcontextrestored", this._onContextRestored);
+          }
         }
         _skyColors(sunAlt, overcastFrac) {
           let top, mid, hor;
@@ -4042,7 +4383,8 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           return {
             top: `rgb(${sTop.join(",")})`,
             mid: `rgb(${sMid.join(",")})`,
-            hor: `rgb(${sHor.join(",")})`
+            hor: `rgb(${sHor.join(",")})`,
+            rgb: { top: sTop, mid: sMid, hor: sHor }
           };
         }
         _drawCelestial(ctx, w, h, timeSec) {
@@ -4364,12 +4706,20 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             1
           );
           const sky = this._skyColors(this.state.sunAltDeg, overcast);
-          const grad = ctx.createLinearGradient(0, 0, 0, h);
-          grad.addColorStop(0, sky.top);
-          grad.addColorStop(0.55, sky.mid);
-          grad.addColorStop(1, sky.hor);
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, w, h);
+          const renderedByWebGL = !this.webglLost && this._renderWebGLSky(timeSec, sky);
+          if (renderedByWebGL) {
+            ctx.clearRect(0, 0, w, h);
+          } else {
+            this._syncCssFallback(sky);
+            this._enableCssSkyFallback(true);
+            ctx.clearRect(0, 0, w, h);
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, sky.top);
+            grad.addColorStop(0.55, sky.mid);
+            grad.addColorStop(1, sky.hor);
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, w, h);
+          }
           this._drawCelestial(ctx, w, h, timeSec);
           this._drawClouds(ctx, w, h, dt);
           this._drawTerrainSilhouette(ctx, w, h);
@@ -18527,6 +18877,31 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     }
     return false;
   }
+  function syncNativeLocation(lat, lon, cityName) {
+    try {
+      const bridge = typeof window !== "undefined" ? window.AndroidNativeBridge : null;
+      if (bridge && typeof bridge.syncLocation === "function") {
+        bridge.syncLocation(Number(lat) || 41.0082, Number(lon) || 28.9784, String(cityName || "Se\xE7ili Konum"));
+        return true;
+      }
+    } catch {
+    }
+    return false;
+  }
+  function getNativeApkVersionInfo() {
+    try {
+      const bridge = typeof window !== "undefined" ? window.AndroidNativeBridge : null;
+      if (bridge && typeof bridge.getNativeVersionName === "function" && typeof bridge.getNativeVersionCode === "function") {
+        const versionName = String(bridge.getNativeVersionName() || "");
+        const versionCode = Number(bridge.getNativeVersionCode() || 0);
+        if (versionName || versionCode > 0) {
+          return { isNative: true, versionName: versionName || `1.0.${versionCode}`, versionCode };
+        }
+      }
+    } catch {
+    }
+    return { isNative: isNativeAndroid(), versionName: null, versionCode: null };
+  }
   async function hideNativeSplash(fadeOutDuration = 350) {
     if (!isNativeAndroid()) return;
     try {
@@ -21879,6 +22254,9 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
   });
 
   // services/otaUpdater.js
+  function getLastRemoteOtaMeta() {
+    return lastRemoteOtaMeta;
+  }
   function uint8ToBase64(u82) {
     let binary = "";
     const chunk = 32768;
@@ -21958,6 +22336,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       }
       const curBuild = getCurrentBuildNumber();
       const nextBuild = Number(meta.buildNumber);
+      lastRemoteOtaMeta = {
+        buildNumber: nextBuild,
+        version: meta.version || `1.0.${nextBuild}`
+      };
       if (nextBuild > curBuild) {
         return {
           available: true,
@@ -21968,7 +22350,13 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           notes: meta.notes || ""
         };
       }
-      return { available: false, currentBuild: curBuild, latestBuild: nextBuild, upToDate: true };
+      return {
+        available: false,
+        currentBuild: curBuild,
+        latestBuild: nextBuild,
+        remoteVersion: meta.version || `1.0.${nextBuild}`,
+        upToDate: true
+      };
     } catch (err2) {
       return { available: false, reason: err2?.message || "Offline" };
     }
@@ -22024,7 +22412,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       window.location.reload();
     }, 450);
   }
-  var REPO_BASE, RELEASES_LATEST_API, OTA_BUILD_KEY, APP_BUILD_NUMBER;
+  var REPO_BASE, RELEASES_LATEST_API, OTA_BUILD_KEY, APP_BUILD_NUMBER, lastRemoteOtaMeta;
   var init_otaUpdater = __esm({
     "services/otaUpdater.js"() {
       init_browser();
@@ -22034,6 +22422,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       RELEASES_LATEST_API = "https://api.github.com/repos/batus80ef-ctrl/Atmos-weather/releases/latest";
       OTA_BUILD_KEY = "atmos_ota_build_number";
       APP_BUILD_NUMBER = Number(window.__ATMOS_BUILD__?.buildNumber || 1);
+      lastRemoteOtaMeta = null;
     }
   });
 
@@ -22544,6 +22933,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           longitude: lon,
           name: name || `${lat.toFixed(2)}\xB0K, ${lon.toFixed(2)}\xB0D`
         };
+        syncNativeLocation(lat, lon, state.location.name);
         state.customElevation = null;
         const elevInput = document.getElementById("custom-elevation-input");
         if (elevInput) elevInput.value = "";
@@ -22701,7 +23091,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             e.stopPropagation();
             const willOpen = !toolsPopover.classList.contains("open");
             toolsPopover.classList.toggle("open");
-            if (willOpen) pushModalHistory("tools-popover");
+            if (willOpen) {
+              updateToolsVersionBadge();
+              pushModalHistory("tools-popover");
+            }
           });
           document.addEventListener("click", (e) => {
             if (!e.target.closest(".tools-menu-wrap")) toolsPopover.classList.remove("open");
@@ -22794,9 +23187,30 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         const otaInstallBtn = document.getElementById("ota-install-btn");
         const otaDismissBtn = document.getElementById("ota-dismiss-btn");
         const topbarOtaBtn = document.getElementById("topbar-ota-btn");
-        if (topbarOtaBtn) {
-          topbarOtaBtn.textContent = `\u{1F504} G\xFCncelleme Denetle (v${getCurrentVersionString()})`;
+        function updateToolsVersionBadge(explicitRemoteBuild = null) {
+          const otaLine = document.getElementById("ota-version-line");
+          const nativeLine = document.getElementById("native-version-line");
+          const hintEl = document.getElementById("apk-upgrade-hint");
+          const otaVer = getCurrentVersionString();
+          const otaBuild = getCurrentBuildNumber();
+          const nativeInfo = getNativeApkVersionInfo();
+          const remoteMeta = getLastRemoteOtaMeta();
+          const remoteBuild = Number(explicitRemoteBuild || remoteMeta?.buildNumber || 0);
+          if (topbarOtaBtn) {
+            topbarOtaBtn.textContent = `\u{1F504} G\xFCncelleme Denetle (v${otaVer})`;
+          }
+          if (otaLine) {
+            otaLine.textContent = `Aray\xFCz (OTA): v${otaVer}`;
+          }
+          if (nativeLine) {
+            nativeLine.textContent = nativeInfo.versionName ? `APK \xC7ekirde\u011Fi: ${nativeInfo.versionName}` : "APK \xC7ekirde\u011Fi: Web \xD6nizleme";
+          }
+          if (hintEl) {
+            const needsNewApk = nativeInfo.versionCode > 0 && (remoteBuild > 0 && remoteBuild > nativeInfo.versionCode || otaBuild > nativeInfo.versionCode);
+            hintEl.classList.toggle("hidden", !needsNewApk);
+          }
         }
+        updateToolsVersionBadge();
         async function installUpdateNow(info) {
           if (!info || otaRunning) return;
           otaRunning = true;
@@ -22827,9 +23241,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             topbarOtaBtn.textContent = `\u{1F504} Denetleniyor (v${getCurrentVersionString()})...`;
           }
           const info = await checkForOTAUpdate();
-          if (topbarOtaBtn) {
-            topbarOtaBtn.textContent = `\u{1F504} G\xFCncelleme Denetle (v${getCurrentVersionString()})`;
-          }
+          updateToolsVersionBadge(info.nextBuild || info.latestBuild || 0);
           if (info.available) {
             pendingUpdate = info;
             if (isNativeAndroid()) {
@@ -22879,6 +23291,43 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         const searchInp = document.getElementById("location-search-input");
         const dropdown = document.getElementById("search-results-dropdown");
         let searchTimer = null;
+        let baselineVpHeight = window.visualViewport?.height || window.innerHeight;
+        let imeUnlockTimer = null;
+        function syncSearchDropdownToViewport() {
+          if (!searchInp || !dropdown) return;
+          const vv = window.visualViewport;
+          const visibleBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+          const inpRect = searchInp.getBoundingClientRect();
+          const availBelow = Math.max(110, Math.floor(visibleBottom - inpRect.bottom - 16));
+          dropdown.style.maxHeight = `${Math.min(320, availBelow)}px`;
+          dropdown.style.overflowY = "auto";
+          const imeLikelyOpen = Boolean(vv && vv.height < baselineVpHeight - 100) || document.activeElement === searchInp;
+          if (imeLikelyOpen) {
+            clearTimeout(imeUnlockTimer);
+            atmosphere?.setViewportLock(true);
+          } else {
+            clearTimeout(imeUnlockTimer);
+            imeUnlockTimer = setTimeout(() => {
+              const curVvH = window.visualViewport?.height || window.innerHeight;
+              if (document.activeElement !== searchInp && curVvH >= baselineVpHeight - 80) {
+                baselineVpHeight = Math.max(baselineVpHeight, curVvH);
+                atmosphere?.setViewportLock(false);
+              }
+            }, 180);
+          }
+        }
+        searchInp.addEventListener("focus", () => {
+          baselineVpHeight = Math.max(baselineVpHeight, window.visualViewport?.height || window.innerHeight);
+          atmosphere?.setViewportLock(true);
+          syncSearchDropdownToViewport();
+        });
+        searchInp.addEventListener("blur", () => {
+          setTimeout(syncSearchDropdownToViewport, 120);
+        });
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener("resize", syncSearchDropdownToViewport);
+          window.visualViewport.addEventListener("scroll", syncSearchDropdownToViewport);
+        }
         searchInp.addEventListener("input", () => {
           clearTimeout(searchTimer);
           const q = searchInp.value.trim();
@@ -22895,12 +23344,14 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           <small style="color:#38bdf8">${Math.round(r.elevation)} m</small>
         </div>`
             ).join("");
+            syncSearchDropdownToViewport();
             dropdown.classList.add("open");
             dropdown.querySelectorAll(".search-item").forEach((el) => {
               el.addEventListener("click", () => {
                 const r = results[Number(el.dataset.idx)];
                 dropdown.classList.remove("open");
                 searchInp.value = r.name;
+                searchInp.blur();
                 loadLocation(r.latitude, r.longitude, r.name, r.elevation);
               });
             });
@@ -23111,7 +23562,10 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         });
       }
       async function boot() {
-        atmosphere = new AtmosphereRenderer(document.getElementById("atmosphere-canvas"));
+        atmosphere = new AtmosphereRenderer(
+          document.getElementById("atmosphere-canvas"),
+          document.getElementById("atmosphere-webgl-canvas")
+        );
         atmosphere.start();
         const hoverHud = document.getElementById("map-hover-hud");
         radarMap = new WindyRadarMap(document.getElementById("windy-map-canvas"), {

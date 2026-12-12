@@ -28,13 +28,16 @@ import {
   registerAndroidBackButton,
   initBarometerSensor,
   hideNativeSplash,
-  updateNativeWidget
+  updateNativeWidget,
+  syncNativeLocation,
+  getNativeApkVersionInfo
 } from './services/nativeBridge.js';
 import {
   checkForOTAUpdate,
   applyOTAUpdate,
   getCurrentBuildNumber,
-  getCurrentVersionString
+  getCurrentVersionString,
+  getLastRemoteOtaMeta
 } from './services/otaUpdater.js';
 
 const SAVED_CITIES_KEY = 'atmos_liquid_saved_cities_v1';
@@ -582,6 +585,7 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
     longitude: lon,
     name: name || `${lat.toFixed(2)}°K, ${lon.toFixed(2)}°D`
   };
+  syncNativeLocation(lat, lon, state.location.name);
   state.customElevation = null;
   const elevInput = document.getElementById('custom-elevation-input');
   if (elevInput) elevInput.value = '';
@@ -762,7 +766,10 @@ function setupUIEvents() {
       e.stopPropagation();
       const willOpen = !toolsPopover.classList.contains('open');
       toolsPopover.classList.toggle('open');
-      if (willOpen) pushModalHistory('tools-popover');
+      if (willOpen) {
+        updateToolsVersionBadge();
+        pushModalHistory('tools-popover');
+      }
     });
     document.addEventListener('click', (e) => {
       if (!e.target.closest('.tools-menu-wrap')) toolsPopover.classList.remove('open');
@@ -867,9 +874,36 @@ function setupUIEvents() {
   const otaDismissBtn = document.getElementById('ota-dismiss-btn');
   const topbarOtaBtn = document.getElementById('topbar-ota-btn');
 
-  if (topbarOtaBtn) {
-    topbarOtaBtn.textContent = `🔄 Güncelleme Denetle (v${getCurrentVersionString()})`;
+  function updateToolsVersionBadge(explicitRemoteBuild = null) {
+    const otaLine = document.getElementById('ota-version-line');
+    const nativeLine = document.getElementById('native-version-line');
+    const hintEl = document.getElementById('apk-upgrade-hint');
+    const otaVer = getCurrentVersionString();
+    const otaBuild = getCurrentBuildNumber();
+    const nativeInfo = getNativeApkVersionInfo();
+    const remoteMeta = getLastRemoteOtaMeta();
+    const remoteBuild = Number(explicitRemoteBuild || remoteMeta?.buildNumber || 0);
+
+    if (topbarOtaBtn) {
+      topbarOtaBtn.textContent = `🔄 Güncelleme Denetle (v${otaVer})`;
+    }
+    if (otaLine) {
+      otaLine.textContent = `Arayüz (OTA): v${otaVer}`;
+    }
+    if (nativeLine) {
+      nativeLine.textContent = nativeInfo.versionName
+        ? `APK Çekirdeği: ${nativeInfo.versionName}`
+        : 'APK Çekirdeği: Web Önizleme';
+    }
+    if (hintEl) {
+      const needsNewApk =
+        nativeInfo.versionCode > 0 &&
+        ((remoteBuild > 0 && remoteBuild > nativeInfo.versionCode) || otaBuild > nativeInfo.versionCode);
+      hintEl.classList.toggle('hidden', !needsNewApk);
+    }
   }
+
+  updateToolsVersionBadge();
 
   async function installUpdateNow(info) {
     if (!info || otaRunning) return;
@@ -902,9 +936,7 @@ function setupUIEvents() {
       topbarOtaBtn.textContent = `🔄 Denetleniyor (v${getCurrentVersionString()})...`;
     }
     const info = await checkForOTAUpdate();
-    if (topbarOtaBtn) {
-      topbarOtaBtn.textContent = `🔄 Güncelleme Denetle (v${getCurrentVersionString()})`;
-    }
+    updateToolsVersionBadge(info.nextBuild || info.latestBuild || 0);
 
     if (info.available) {
       pendingUpdate = info;
@@ -960,10 +992,54 @@ function setupUIEvents() {
     });
   }
 
-  // Search autocomplete
+  // Search autocomplete + Android visualViewport virtual-keyboard lock & dropdown sizing
   const searchInp = document.getElementById('location-search-input');
   const dropdown = document.getElementById('search-results-dropdown');
   let searchTimer = null;
+  let baselineVpHeight = window.visualViewport?.height || window.innerHeight;
+  let imeUnlockTimer = null;
+
+  function syncSearchDropdownToViewport() {
+    if (!searchInp || !dropdown) return;
+    const vv = window.visualViewport;
+    const visibleBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const inpRect = searchInp.getBoundingClientRect();
+    const availBelow = Math.max(110, Math.floor(visibleBottom - inpRect.bottom - 16));
+    dropdown.style.maxHeight = `${Math.min(320, availBelow)}px`;
+    dropdown.style.overflowY = 'auto';
+
+    const imeLikelyOpen =
+      Boolean(vv && vv.height < baselineVpHeight - 100) ||
+      document.activeElement === searchInp;
+    if (imeLikelyOpen) {
+      clearTimeout(imeUnlockTimer);
+      atmosphere?.setViewportLock(true);
+    } else {
+      clearTimeout(imeUnlockTimer);
+      imeUnlockTimer = setTimeout(() => {
+        const curVvH = window.visualViewport?.height || window.innerHeight;
+        if (document.activeElement !== searchInp && curVvH >= baselineVpHeight - 80) {
+          baselineVpHeight = Math.max(baselineVpHeight, curVvH);
+          atmosphere?.setViewportLock(false);
+        }
+      }, 180);
+    }
+  }
+
+  searchInp.addEventListener('focus', () => {
+    baselineVpHeight = Math.max(baselineVpHeight, window.visualViewport?.height || window.innerHeight);
+    atmosphere?.setViewportLock(true);
+    syncSearchDropdownToViewport();
+  });
+
+  searchInp.addEventListener('blur', () => {
+    setTimeout(syncSearchDropdownToViewport, 120);
+  });
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncSearchDropdownToViewport);
+    window.visualViewport.addEventListener('scroll', syncSearchDropdownToViewport);
+  }
 
   searchInp.addEventListener('input', () => {
     clearTimeout(searchTimer);
@@ -983,6 +1059,7 @@ function setupUIEvents() {
         </div>`
         )
         .join('');
+      syncSearchDropdownToViewport();
       dropdown.classList.add('open');
 
       dropdown.querySelectorAll('.search-item').forEach((el) => {
@@ -990,6 +1067,7 @@ function setupUIEvents() {
           const r = results[Number(el.dataset.idx)];
           dropdown.classList.remove('open');
           searchInp.value = r.name;
+          searchInp.blur();
           loadLocation(r.latitude, r.longitude, r.name, r.elevation);
         });
       });
@@ -1233,7 +1311,10 @@ function setupUIEvents() {
 }
 
 async function boot() {
-  atmosphere = new AtmosphereRenderer(document.getElementById('atmosphere-canvas'));
+  atmosphere = new AtmosphereRenderer(
+    document.getElementById('atmosphere-canvas'),
+    document.getElementById('atmosphere-webgl-canvas')
+  );
   atmosphere.start();
 
   const hoverHud = document.getElementById('map-hover-hud');
