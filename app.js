@@ -911,7 +911,7 @@ function setupUIEvents() {
       let metarTag = '';
       if (state.metarObs?.isMetar && !state.metarObs.incompatible && Number.isFinite(Number(state.metarObs.tempC))) {
         const modT = Number(state.analysis?.curSnap?.temperature_2m);
-        const modP = Number(state.analysis?.curSnap?.surface_pressure);
+        const modP = Number(state.analysis?.curSnap?.pressure_msl);
         const dT = Number.isFinite(modT) ? (modT - state.metarObs.tempC).toFixed(1) : '--';
         const dP = Number.isFinite(modP) && Number.isFinite(Number(state.metarObs.altimHpa))
           ? `${(modP - state.metarObs.altimHpa).toFixed(1)} hPa`

@@ -19,6 +19,7 @@ export const STANDARD_HOURLY_VARS = [
   'snow_depth',
   'freezing_level_height',
   'surface_pressure',
+  'pressure_msl',
   'cloud_cover',
   'cloud_cover_low',
   'cloud_cover_mid',
@@ -45,6 +46,7 @@ export const HOURLY_VARS = [
   'snow_depth',
   'freezing_level_height',
   'surface_pressure',
+  'pressure_msl',
   'cloud_cover',
   'cloud_cover_low',
   'cloud_cover_mid',
@@ -369,6 +371,7 @@ export function generatePhysicsFallbackBundle(lat, lon, elevationOverride = null
       md.snow_depth[i] = Number((baseSnowDepth + (tempM <= 0 ? pM * 0.008 : 0)).toFixed(3));
       md.freezing_level_height[i] = Math.round(clamp(fzLevel + biasT * 140, 0, 5000));
       md.surface_pressure[i] = Number((surfPress + (mIdx - 1) * 1.1).toFixed(1));
+      md.pressure_msl[i] = Number((mslp + (mIdx - 1) * 1.1).toFixed(1));
       md.cloud_cover[i] = Math.round(totalCloud);
       md.cloud_cover_low[i] = Math.round(lowCloud);
       md.cloud_cover_mid[i] = Math.round(midCloud);
@@ -609,7 +612,11 @@ function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson
             const z850 = models[m.key].geopotential_height_850hPa[i] ?? 1450;
             const z500 = models[m.key].geopotential_height_500hPa[i] ?? 5500;
             const sw = models[m.key].shortwave_radiation[i] ?? 0;
-            if (v === 'freezing_level_height') {
+            if (v === 'pressure_msl') {
+              const sp = models[m.key].surface_pressure[i] ?? 1005;
+              const tk = (Number.isFinite(t2) ? t2 : 12) + 0.0065 * Math.max(0, elev) + 273.15;
+              models[m.key][v][i] = Number(clamp(sp * Math.pow(Math.max(0.4, 1 - (0.0065 * Math.max(0, elev)) / tk), -5.257), 920, 1065).toFixed(1));
+            } else if (v === 'freezing_level_height') {
               models[m.key][v][i] = Math.round(clamp(elev + Math.max(0, t2) * 154, 0, 5000));
             } else if (v === 'visibility') {
               models[m.key][v][i] = 18000;
@@ -782,6 +789,7 @@ async function fetchMetNoBackupBundle(lat, lon, elevationHint = null) {
     hourly.snow_depth.push(snow > 0 ? Number((snow * 0.6).toFixed(2)) : 0);
     hourly.freezing_level_height.push(Math.round(clamp(elev + Math.max(0, t2) * 154, 0, 5000)));
     hourly.surface_pressure.push(Number((press - elev * 0.11).toFixed(1)));
+    hourly.pressure_msl.push(Number(press.toFixed(1)));
     hourly.cloud_cover.push(cTot);
     hourly.cloud_cover_low.push(cLow);
     hourly.cloud_cover_mid.push(cMid);

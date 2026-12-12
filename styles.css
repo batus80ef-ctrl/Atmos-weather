@@ -388,13 +388,15 @@ html, body {
   max-width: min(256px, 88vw) !important;
   padding: 10px;
   border-radius: 20px;
-  background: rgba(15, 23, 38, 0.96);
+  background: rgba(13, 20, 36, 0.96);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.16);
   display: none;
   flex-direction: column;
   gap: 6px;
   z-index: 95;
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.58);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.65);
 }
 
 .tools-popover.open {
@@ -1836,7 +1838,9 @@ html, body {
   position: fixed;
   inset: 0;
   z-index: 120;
-  background: rgba(6, 10, 20, 0.72);
+  background: rgba(6, 10, 20, 0.78);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: none;
   justify-content: flex-end;
 }
@@ -1847,7 +1851,9 @@ html, body {
   width: min(520px, 100%);
   height: 100%;
   border-radius: 26px 0 0 26px;
-  background: rgba(16, 22, 38, 0.84);
+  background: rgba(13, 20, 36, 0.96);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;

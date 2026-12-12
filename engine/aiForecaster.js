@@ -229,7 +229,7 @@ export function buildMultiModelEnsemble(bundle, targetElevationM = null) {
           if (isFuture && mos.biases[m.key]) {
             if (v === 'temperature_2m' || v === 'apparent_temperature') {
               val -= mos.biases[m.key].tempC;
-            } else if (v === 'surface_pressure') {
+            } else if (v === 'surface_pressure' || v === 'pressure_msl') {
               val -= mos.biases[m.key].pressHpa;
             } else if (v === 'wind_speed_10m') {
               val = Math.max(0, val - mos.biases[m.key].windKmh);
@@ -242,6 +242,10 @@ export function buildMultiModelEnsemble(bundle, targetElevationM = null) {
       });
       ensemble[v][i] = wTotal > 0 ? wSum / wTotal : 0;
     });
+
+    if (!Number.isFinite(ensemble.pressure_msl[i]) || ensemble.pressure_msl[i] < 850) {
+      ensemble.pressure_msl[i] = surfaceToMSLP(ensemble.surface_pressure[i], actualElev, ensemble.temperature_2m[i]);
+    }
 
     // Dynamic 1000-850 hPa Lapse Rate topographic downscaling
     const dynLapse = computeDynamicLapseRate({
@@ -329,8 +333,11 @@ export function getHourSnapshot(ensemble, idx) {
   const i = clamp(idx, 0, Math.max(0, ensemble.times.length - 1));
   const snap = { time: ensemble.times[i] };
   HOURLY_VARS.forEach((v) => {
-    snap[v] = ensemble[v][i];
+    snap[v] = ensemble[v]?.[i];
   });
+  if (!Number.isFinite(snap.pressure_msl) || snap.pressure_msl < 850) {
+    snap.pressure_msl = surfaceToMSLP(snap.surface_pressure, ensemble.targetElevation || 0, snap.temperature_2m);
+  }
   snap.agreementPct = ensemble.agreementPct[i];
   snap.tempLow80 = ensemble.tempLow80[i];
   snap.tempHigh80 = ensemble.tempHigh80[i];

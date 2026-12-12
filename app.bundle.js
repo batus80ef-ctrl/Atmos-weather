@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T11:46:28.922Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T11:57:08.282Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -284,6 +284,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         md.snow_depth[i2] = Number((baseSnowDepth + (tempM <= 0 ? pM * 8e-3 : 0)).toFixed(3));
         md.freezing_level_height[i2] = Math.round(clamp(fzLevel + biasT * 140, 0, 5e3));
         md.surface_pressure[i2] = Number((surfPress + (mIdx - 1) * 1.1).toFixed(1));
+        md.pressure_msl[i2] = Number((mslp + (mIdx - 1) * 1.1).toFixed(1));
         md.cloud_cover[i2] = Math.round(totalCloud);
         md.cloud_cover_low[i2] = Math.round(lowCloud);
         md.cloud_cover_mid[i2] = Math.round(midCloud);
@@ -517,7 +518,11 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
               const z850 = models[m.key].geopotential_height_850hPa[i2] ?? 1450;
               const z500 = models[m.key].geopotential_height_500hPa[i2] ?? 5500;
               const sw = models[m.key].shortwave_radiation[i2] ?? 0;
-              if (v === "freezing_level_height") {
+              if (v === "pressure_msl") {
+                const sp = models[m.key].surface_pressure[i2] ?? 1005;
+                const tk = (Number.isFinite(t2) ? t2 : 12) + 65e-4 * Math.max(0, elev) + 273.15;
+                models[m.key][v][i2] = Number(clamp(sp * Math.pow(Math.max(0.4, 1 - 65e-4 * Math.max(0, elev) / tk), -5.257), 920, 1065).toFixed(1));
+              } else if (v === "freezing_level_height") {
                 models[m.key][v][i2] = Math.round(clamp(elev + Math.max(0, t2) * 154, 0, 5e3));
               } else if (v === "visibility") {
                 models[m.key][v][i2] = 18e3;
@@ -675,6 +680,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       hourly.snow_depth.push(snow > 0 ? Number((snow * 0.6).toFixed(2)) : 0);
       hourly.freezing_level_height.push(Math.round(clamp(elev + Math.max(0, t2) * 154, 0, 5e3)));
       hourly.surface_pressure.push(Number((press - elev * 0.11).toFixed(1)));
+      hourly.pressure_msl.push(Number(press.toFixed(1)));
       hourly.cloud_cover.push(cTot);
       hourly.cloud_cover_low.push(cLow);
       hourly.cloud_cover_mid.push(cMid);
@@ -1486,6 +1492,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         "snow_depth",
         "freezing_level_height",
         "surface_pressure",
+        "pressure_msl",
         "cloud_cover",
         "cloud_cover_low",
         "cloud_cover_mid",
@@ -1511,6 +1518,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         "snow_depth",
         "freezing_level_height",
         "surface_pressure",
+        "pressure_msl",
         "cloud_cover",
         "cloud_cover_low",
         "cloud_cover_mid",
@@ -2621,7 +2629,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             if (isFuture && mos.biases[m.key]) {
               if (v === "temperature_2m" || v === "apparent_temperature") {
                 val -= mos.biases[m.key].tempC;
-              } else if (v === "surface_pressure") {
+              } else if (v === "surface_pressure" || v === "pressure_msl") {
                 val -= mos.biases[m.key].pressHpa;
               } else if (v === "wind_speed_10m") {
                 val = Math.max(0, val - mos.biases[m.key].windKmh);
@@ -2634,6 +2642,9 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
         });
         ensemble[v][i2] = wTotal > 0 ? wSum / wTotal : 0;
       });
+      if (!Number.isFinite(ensemble.pressure_msl[i2]) || ensemble.pressure_msl[i2] < 850) {
+        ensemble.pressure_msl[i2] = surfaceToMSLP(ensemble.surface_pressure[i2], actualElev, ensemble.temperature_2m[i2]);
+      }
       const dynLapse = computeDynamicLapseRate({
         temperature_2m: ensemble.temperature_2m[i2],
         temperature_1000hPa: ensemble.temperature_1000hPa[i2],
@@ -2697,8 +2708,11 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     const i2 = clamp(idx, 0, Math.max(0, ensemble.times.length - 1));
     const snap = { time: ensemble.times[i2] };
     HOURLY_VARS.forEach((v) => {
-      snap[v] = ensemble[v][i2];
+      snap[v] = ensemble[v]?.[i2];
     });
+    if (!Number.isFinite(snap.pressure_msl) || snap.pressure_msl < 850) {
+      snap.pressure_msl = surfaceToMSLP(snap.surface_pressure, ensemble.targetElevation || 0, snap.temperature_2m);
+    }
     snap.agreementPct = ensemble.agreementPct[i2];
     snap.tempLow80 = ensemble.tempLow80[i2];
     snap.tempHigh80 = ensemble.tempHigh80[i2];
@@ -23676,7 +23690,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             let metarTag = "";
             if (state.metarObs?.isMetar && !state.metarObs.incompatible && Number.isFinite(Number(state.metarObs.tempC))) {
               const modT = Number(state.analysis?.curSnap?.temperature_2m);
-              const modP = Number(state.analysis?.curSnap?.surface_pressure);
+              const modP = Number(state.analysis?.curSnap?.pressure_msl);
               const dT = Number.isFinite(modT) ? (modT - state.metarObs.tempC).toFixed(1) : "--";
               const dP = Number.isFinite(modP) && Number.isFinite(Number(state.metarObs.altimHpa)) ? `${(modP - state.metarObs.altimHpa).toFixed(1)} hPa` : "-- hPa";
               metarTag = ` \u2022 ${state.metarObs.stationId} (${dT}\xB0C / ${dP})`;
