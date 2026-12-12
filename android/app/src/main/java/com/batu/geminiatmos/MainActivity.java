@@ -298,10 +298,27 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        SharedPreferences prefs = getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+        int currentApkCode = BuildConfig.VERSION_CODE;
+        int installedApkCode = prefs.getInt("installed_apk_version_code", 0);
+        File otaDir = new File(getFilesDir(), "ota-dist");
+        File otaStagingDir = new File(getFilesDir(), "ota-staging");
+
+        // Purge any leftover OTA cache when a newer native APK is installed
+        if (currentApkCode > installedApkCode) {
+            if (otaDir.exists()) deleteRecursive(otaDir);
+            if (otaStagingDir.exists()) deleteRecursive(otaStagingDir);
+            prefs.edit()
+                    .putInt("installed_apk_version_code", currentApkCode)
+                    .putInt("ota_build_number", currentApkCode)
+                    .putInt("ota_boot_attempts", 0)
+                    .putBoolean("ota_pending", false)
+                    .putBoolean("ota_rolled_back", false)
+                    .commit();
+        }
+
         // Automatic OTA validation & rollback guard: require both index.html + app.bundle.js
         // and rollback to embedded assets/public if ota_boot_attempts >= 2 without boot confirmation.
-        SharedPreferences prefs = getSharedPreferences(AtmosWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
-        File otaDir = new File(getFilesDir(), "ota-dist");
         File otaIndex = new File(otaDir, "index.html");
         File otaBundle = new File(otaDir, "app.bundle.js");
         if (otaDir.exists()) {

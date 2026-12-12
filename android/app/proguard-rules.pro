@@ -12,13 +12,20 @@
 #   public *;
 #}
 
-# Keep WebView @JavascriptInterface bridges, Gemini Atmos native classes, WorkManager workers, and AppWidget providers under R8
+# Keep Capacitor core runtime, annotated plugins, JS interfaces, WorkManager workers, BroadcastReceivers, and AppWidgets under R8
+-keep class com.getcapacitor.** { *; }
+-keepclassmembers class * {
+    @com.getcapacitor.annotation.CapacitorPlugin <init>(...);
+    @com.getcapacitor.PluginMethod <methods>;
+}
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 -keep class com.batu.geminiatmos.** { *; }
 -keep class * extends androidx.work.Worker { *; }
+-keep class * extends android.content.BroadcastReceiver { *; }
 -keep class * extends android.appwidget.AppWidgetProvider { *; }
+-dontwarn org.json.**
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.

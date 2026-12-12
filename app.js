@@ -208,6 +208,12 @@ function closeTopOverlayFromBack() {
     wiDrawer.setAttribute('aria-hidden', 'true');
     return true;
   }
+  const diagModal = document.getElementById('diag-modal');
+  if (diagModal?.classList.contains('open')) {
+    diagModal.classList.remove('open');
+    diagModal.setAttribute('aria-hidden', 'true');
+    return true;
+  }
   const citiesDrawer = document.getElementById('cities-drawer');
   if (citiesDrawer?.classList.contains('open')) {
     citiesDrawer.classList.remove('open');
@@ -857,6 +863,91 @@ function setupUIEvents() {
       if (e.target === wiDrawer) {
         wiDrawer.classList.remove('open');
         wiDrawer.setAttribute('aria-hidden', 'true');
+      }
+    });
+  }
+
+  // System & Verification Diagnostics Modal
+  const diagBtn = document.getElementById('tools-diag-btn');
+  const diagModal = document.getElementById('diag-modal');
+  const diagCloseBtn = document.getElementById('diag-modal-close');
+
+  function renderSystemDiagnosticsModal() {
+    const nativeInfo = getNativeApkVersionInfo();
+    const apkEl = document.getElementById('diag-apk-code');
+    const otaEl = document.getElementById('diag-ota-build');
+    const baroEl = document.getElementById('diag-baro-sensor');
+    const locEl = document.getElementById('diag-loc-sync');
+    const maeEl = document.getElementById('diag-mae');
+
+    if (apkEl) {
+      apkEl.textContent = nativeInfo.versionCode > 0
+        ? `${nativeInfo.versionName || `1.0.${nativeInfo.versionCode}`} (Code: ${nativeInfo.versionCode})`
+        : 'Web Önizleme (Native Yok)';
+    }
+    if (otaEl) {
+      otaEl.textContent = `v${getCurrentVersionString()} (Build #${getCurrentBuildNumber()})`;
+    }
+    if (baroEl) {
+      baroEl.textContent = ui.hasPressureSensor && ui.sensorPressureHpa !== null
+        ? `Aktif (${ui.sensorPressureHpa.toFixed(1)} hPa)`
+        : 'Yok';
+    }
+    if (locEl) {
+      const appSt = getAppState();
+      const syncTs = appSt.updatedAt || state.bundle?.cacheTimestamp || Date.now();
+      const tStr = new Date(syncTs).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+      locEl.textContent = `${appSt.cityName || state.location.name} • ${tStr}`;
+    }
+    if (maeEl) {
+      const ver = state.analysis?.verification;
+      const maeT = Number(ver?.ensemble?.maeTempC);
+      const modelList = Array.isArray(ver?.models) ? ver.models : [];
+      const pressList = modelList.map((m) => Number(m.rmsePressHpa)).filter((n) => Number.isFinite(n));
+      const avgPress = pressList.length > 0
+        ? pressList.reduce((a, b) => a + b, 0) / pressList.length
+        : null;
+
+      let metarTag = '';
+      if (state.metarObs?.isMetar && !state.metarObs.incompatible && Number.isFinite(Number(state.metarObs.tempC))) {
+        const modT = Number(state.analysis?.curSnap?.temperature_2m);
+        const modP = Number(state.analysis?.curSnap?.surface_pressure);
+        const dT = Number.isFinite(modT) ? (modT - state.metarObs.tempC).toFixed(1) : '--';
+        const dP = Number.isFinite(modP) && Number.isFinite(Number(state.metarObs.altimHpa))
+          ? `${(modP - state.metarObs.altimHpa).toFixed(1)} hPa`
+          : '-- hPa';
+        metarTag = ` • ${state.metarObs.stationId} (${dT}°C / ${dP})`;
+      }
+
+      if (Number.isFinite(maeT)) {
+        const pStr = avgPress !== null ? `${avgPress.toFixed(2)} hPa` : '-- hPa';
+        maeEl.textContent = `MAE: ${maeT.toFixed(2)}°C / ${pStr}${metarTag}`;
+      } else {
+        maeEl.textContent = `Hesaplanıyor...${metarTag}`;
+      }
+    }
+  }
+
+  if (diagBtn && diagModal) {
+    diagBtn.addEventListener('click', () => {
+      toolsPopover?.classList.remove('open');
+      renderSystemDiagnosticsModal();
+      diagModal.classList.add('open');
+      diagModal.setAttribute('aria-hidden', 'false');
+      pushModalHistory('diag-modal');
+    });
+  }
+  if (diagCloseBtn && diagModal) {
+    diagCloseBtn.addEventListener('click', () => {
+      diagModal.classList.remove('open');
+      diagModal.setAttribute('aria-hidden', 'true');
+    });
+  }
+  if (diagModal) {
+    diagModal.addEventListener('click', (e) => {
+      if (e.target === diagModal) {
+        diagModal.classList.remove('open');
+        diagModal.setAttribute('aria-hidden', 'true');
       }
     });
   }

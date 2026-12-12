@@ -43,7 +43,28 @@ function base64ToUint8(b64) {
 
 export function getCurrentBuildNumber() {
   const stored = Number(localStorage.getItem(OTA_BUILD_KEY));
-  return Math.max(Number.isFinite(stored) ? stored : 0, Number.isFinite(APP_BUILD_NUMBER) ? APP_BUILD_NUMBER : 1);
+  let nativeCode = 0;
+  try {
+    const bridge = typeof window !== 'undefined' ? window.AndroidNativeBridge : null;
+    if (bridge && typeof bridge.getNativeVersionCode === 'function') {
+      nativeCode = Number(bridge.getNativeVersionCode() || 0);
+    }
+  } catch {
+    nativeCode = 0;
+  }
+  const best = Math.max(
+    Number.isFinite(stored) ? stored : 0,
+    Number.isFinite(APP_BUILD_NUMBER) ? APP_BUILD_NUMBER : 1,
+    Number.isFinite(nativeCode) ? nativeCode : 0
+  );
+  if (nativeCode > 0 && nativeCode > stored) {
+    try {
+      localStorage.setItem(OTA_BUILD_KEY, String(nativeCode));
+    } catch {
+      // Ignore quota
+    }
+  }
+  return best;
 }
 
 export function getCurrentVersionString() {

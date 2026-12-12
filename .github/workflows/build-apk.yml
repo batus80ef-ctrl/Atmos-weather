@@ -92,9 +92,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -fa latest -m "Gemini Atmos Release Build #${{ github.run_number }} (${{ github.sha }})"
+          git push origin latest --force
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          NOTES="R8 Release APK ve SHA-256 doğrulamalı OTA paketi (Build #${{ github.run_number }} - Commit ${SHORT_SHA})"
           if ! gh release view latest >/dev/null 2>&1; then
-            gh release create latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "Otomatik R8 üretim Android APK (GeminiAtmos-release.apk) ve canlı OTA web paketi (Build #${{ github.run_number }})."
+            gh release create latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "$NOTES"
           else
-            gh release edit latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "Otomatik R8 üretim Android APK (GeminiAtmos-release.apk) ve canlı OTA web paketi (Build #${{ github.run_number }})."
+            gh release edit latest --title "Gemini Atmos Latest (v1.0.${{ github.run_number }})" --notes "$NOTES"
           fi
-          gh release upload latest ota-dist.zip ota-update.json GeminiAtmos-release.apk app-debug.apk --clobber
+          gh release upload latest GeminiAtmos-release.apk app-debug.apk ota-dist.zip ota-update.json --clobber

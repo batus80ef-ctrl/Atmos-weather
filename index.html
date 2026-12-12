@@ -77,6 +77,7 @@
               <button type="button" id="export-csv-btn" class="popover-item">📊 CSV Rapor Paylaş</button>
               <button type="button" id="eco-pause-btn" class="popover-item">⏸️ Eco Mod</button>
               <button type="button" id="battery-opt-btn" class="popover-item">🔋 Pil Optimizasyonu Kontrolü</button>
+              <button type="button" id="tools-diag-btn" class="popover-item">🩺 Sistem &amp; Doğrulama Tanısı</button>
               <button type="button" id="topbar-ota-btn" class="popover-item version-ota-item">🔄 Güncelleme Denetle (v1.0.x)</button>
               <div class="tools-version-footer" id="tools-version-footer">
                 <div id="ota-version-line" class="tools-ver-line">Arayüz (OTA): v1.0.--</div>
@@ -631,6 +632,47 @@
           <button type="button" class="glass-pill-btn btn-xs wi-preset-btn" data-preset="reset">🔄 Canlıya Sıfırla</button>
         </div>
         <div id="whatif-container"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- System & Verification Diagnostics Modal (Opened via ⚙️ Tools Popover) -->
+  <aside id="diag-modal" class="ai-drawer-backdrop" aria-hidden="true">
+    <div class="glass-card ai-drawer-panel">
+      <div class="ai-drawer-head">
+        <div class="ai-brand-row">
+          <span class="ai-fab-orb sm">🩺</span>
+          <div>
+            <span class="card-kicker">TELEMETRİ VE SİSTEM BÜTÜNLÜĞÜ</span>
+            <h3>Sistem &amp; Doğrulama Tanısı</h3>
+          </div>
+        </div>
+        <button type="button" id="diag-modal-close" class="glass-pill-btn icon-only">✕</button>
+      </div>
+
+      <div class="ai-drawer-section">
+        <div class="diag-list" id="diag-metrics-list">
+          <div class="diag-row">
+            <span class="diag-label">APK Çekirdeği (Native VersionCode)</span>
+            <strong class="diag-value" id="diag-apk-code">--</strong>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Aktif Arayüz (OTA Build)</span>
+            <strong class="diag-value" id="diag-ota-build">--</strong>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Donanım Barometre Sensörü</span>
+            <strong class="diag-value" id="diag-baro-sensor">Yok</strong>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Son Konum Senkronizasyonu</span>
+            <strong class="diag-value" id="diag-loc-sync">--</strong>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">Son 24s Model vs. İstasyon Sapması</span>
+            <strong class="diag-value" id="diag-mae">--</strong>
+          </div>
+        </div>
       </div>
     </div>
   </aside>
