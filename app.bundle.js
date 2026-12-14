@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-12T12:07:54.691Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-14T07:41:05.197Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -5139,7 +5139,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           if (preferEsriPrimary) {
             attachEsriLayers();
           } else {
-            const cartoLayer = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+            const cartoLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
               subdomains: "abcd",
               maxZoom: 19,
               crossOrigin: false,

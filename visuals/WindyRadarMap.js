@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @file visuals/WindyRadarMap.js
  * Next-Gen Operational Synoptic & Weather Radar Engine:
  * - Leaflet.js + CartoDB Dark Matter (dark_all) basemap with cities, borders, roads & seas
@@ -193,7 +193,7 @@ export class WindyRadarMap {
       // On desktop/localhost Electron-Chromium, Esri loads cleanly; also keep CartoDB helper if Esri offline
       attachEsriLayers();
     } else {
-      const cartoLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      const cartoLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
         subdomains: 'abcd',
         maxZoom: 19,
         crossOrigin: false,
