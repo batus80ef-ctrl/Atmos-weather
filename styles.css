@@ -376,6 +376,10 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
+.osm-dark-fallback-tile {
+  filter: invert(0.92) hue-rotate(180deg) brightness(0.88) contrast(0.92) saturate(0.45);
+}
+
 .tools-menu-wrap {
   position: relative;
 }

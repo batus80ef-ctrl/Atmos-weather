@@ -2476,10 +2476,21 @@ export class DashboardUI {
         opacity: 0.78
       }).addTo(this._routeMiniMap);
       let rErrs = 0;
+      let rOsmErrs = 0;
       rBase.on('tileerror', () => {
         rErrs++;
-        if (rErrs >= 4) {
-          this._renderRouteMiniMapFallbackCanvas(routeReport);
+        if (rErrs === 4) {
+          if (this._routeMiniMap.hasLayer(rBase)) this._routeMiniMap.removeLayer(rBase);
+          if (this._routeMiniMap.hasLayer(rRef)) this._routeMiniMap.removeLayer(rRef);
+          const rOsm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxNativeZoom: 19,
+            maxZoom: 18,
+            className: 'osm-dark-fallback-tile'
+          }).addTo(this._routeMiniMap);
+          rOsm.on('tileerror', () => {
+            rOsmErrs++;
+            if (rOsmErrs >= 4) this._renderRouteMiniMapFallbackCanvas(routeReport);
+          });
         }
       });
       this._routeMapLayers = L.layerGroup().addTo(this._routeMiniMap);

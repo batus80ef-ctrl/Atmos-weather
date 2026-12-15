@@ -1281,7 +1281,7 @@ export async function fetchRainViewerMetadata() {
   if (mem && Date.now() - mem.ts < 5 * 60 * 1000) return mem.data;
 
   try {
-    const json = await fetchJsonWithRetry(ENDPOINTS.rainviewer, 6500, 0);
+    const json = await fetchJsonWithRetry(ENDPOINTS.rainviewer, 8000, 0);
     const host = json?.host || 'https://tilecache.rainviewer.com';
     const past = Array.isArray(json?.radar?.past) ? json.radar.past : [];
     const nowcast = Array.isArray(json?.radar?.nowcast) ? json.radar.nowcast : [];
@@ -1448,7 +1448,7 @@ export async function fetchSynopticGrid(bounds, { rows = 6, cols = 7, centerRef 
   });
 
   try {
-    const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6000, 0);
+    const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 8000, 0);
     const list = Array.isArray(raw) ? raw : [raw];
     if (list.length !== lats.length || !list[0]?.hourly?.time?.length) {
       throw new Error('Unexpected synoptic grid shape');

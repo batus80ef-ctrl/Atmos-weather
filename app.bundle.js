@@ -1,4 +1,4 @@
-window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-14T07:41:05.197Z"};
+window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-15T14:32:23.180Z"};
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -1135,7 +1135,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     const mem = memoryCache.get(memKey);
     if (mem && Date.now() - mem.ts < 5 * 60 * 1e3) return mem.data;
     try {
-      const json = await fetchJsonWithRetry(ENDPOINTS.rainviewer, 6500, 0);
+      const json = await fetchJsonWithRetry(ENDPOINTS.rainviewer, 8e3, 0);
       const host = json?.host || "https://tilecache.rainviewer.com";
       const past = Array.isArray(json?.radar?.past) ? json.radar.past : [];
       const nowcast = Array.isArray(json?.radar?.nowcast) ? json.radar.nowcast : [];
@@ -1297,7 +1297,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
       timezone: "GMT"
     });
     try {
-      const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 6e3, 0);
+      const raw = await fetchJsonWithRetry(`${ENDPOINTS.forecast}?${params.toString()}`, 8e3, 0);
       const list = Array.isArray(raw) ? raw : [raw];
       if (list.length !== lats.length || !list[0]?.hourly?.time?.length) {
         throw new Error("Unexpected synoptic grid shape");
@@ -3387,23 +3387,28 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
     const refDate = ensemble.times[nowIdx] ? new Date(ensemble.times[nowIdx]) : /* @__PURE__ */ new Date();
     const curYear = refDate.getFullYear();
     const fmtDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const requests = [];
-    for (let y = 1; y <= 10; y++) {
-      const targetYear = curYear - y;
-      const center = new Date(targetYear, refDate.getMonth(), refDate.getDate());
-      const start = new Date(center.getTime() - 10 * 864e5);
-      const end = new Date(center.getTime() + 10 * 864e5);
-      if (end.getTime() < Date.now() - 5 * 864e5) {
-        requests.push(fetchArchiveDaily(lat, lon, fmtDate(start), fmtDate(end)));
-      }
-    }
+    const fiveDaysAgo = new Date(Date.now() - 5 * 864e5);
+    const start5y = `${curYear - 5}-01-01`;
+    const endStr = fmtDate(fiveDaysAgo);
+    const targetM = refDate.getMonth();
+    const targetD = refDate.getDate();
+    const isWithinCalendarWindow = (isoDate) => {
+      const m = Number(isoDate.slice(5, 7)) - 1;
+      const d = Number(isoDate.slice(8, 10));
+      const yr = Number(isoDate.slice(0, 4));
+      if (yr >= curYear) return false;
+      const a = new Date(2020, targetM, targetD).getTime();
+      const b = new Date(2020, m, d).getTime();
+      const diffDays = Math.abs(b - a) / 864e5;
+      return diffDays <= 12 || Math.abs(diffDays - 365) <= 12;
+    };
     try {
-      const results = await Promise.allSettled(requests);
+      const archive = await fetchArchiveDaily(lat, lon, start5y, endStr);
       const candidates = [];
-      results.forEach((res) => {
-        if (res.status !== "fulfilled" || !res.value?.daily?.time?.length) return;
-        const d = res.value.daily;
+      if (archive?.daily?.time?.length) {
+        const d = archive.daily;
         for (let i2 = 0; i2 < d.time.length - 3; i2++) {
+          if (!isWithinCalendarWindow(d.time[i2])) continue;
           const entry = {
             date: d.time[i2],
             tempMean: safeNum(d.temperature_2m_mean?.[i2], 8),
@@ -3433,7 +3438,7 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
           }
           candidates.push({ ...entry, similarityPct: scorePct, outcome });
         }
-      });
+      }
       if (candidates.length === 0) {
         return generateOfflineHistoricalTwin(currentPattern, lat, lon, locationName, refDate);
       }
@@ -5111,52 +5116,47 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
             worldCopyJump: false
           });
           this.tileFallbackActive = false;
-          let cartoErrs = 0;
           let esriErrs = 0;
-          const preferEsriPrimary = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
-          const attachEsriLayers = () => {
-            const eBase = L.tileLayer(
-              "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-              { maxNativeZoom: 16, maxZoom: 19, attribution: "Esri Dark Gray | RainViewer | Open-Meteo" }
-            ).addTo(this.map);
-            const eRef = L.tileLayer(
-              "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-              { maxNativeZoom: 16, maxZoom: 19, opacity: 0.78 }
-            ).addTo(this.map);
-            eBase.on("tileload", () => {
-              esriErrs = 0;
+          let osmErrs = 0;
+          const attachOsmFallbackLayer = () => {
+            const osmLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+              maxNativeZoom: 19,
+              maxZoom: 19,
+              className: "osm-dark-fallback-tile",
+              attribution: "&copy; OpenStreetMap | RainViewer | Open-Meteo"
+            }).addTo(this.map);
+            osmLayer.on("tileload", () => {
+              osmErrs = 0;
               this.tileFallbackActive = false;
             });
-            eBase.on("tileerror", () => {
-              esriErrs++;
-              if (esriErrs >= 4) {
+            osmLayer.on("tileerror", () => {
+              osmErrs++;
+              if (osmErrs >= 4) {
                 this.tileFallbackActive = true;
-                if (this.map.hasLayer(eBase)) this.map.removeLayer(eBase);
-                if (this.map.hasLayer(eRef)) this.map.removeLayer(eRef);
+                if (this.map.hasLayer(osmLayer)) this.map.removeLayer(osmLayer);
               }
             });
           };
-          if (preferEsriPrimary) {
-            attachEsriLayers();
-          } else {
-            const cartoLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
-              subdomains: "abcd",
-              maxZoom: 19,
-              crossOrigin: false,
-              attribution: "&copy; CARTO | OpenStreetMap | RainViewer"
-            }).addTo(this.map);
-            cartoLayer.on("tileload", () => {
-              cartoErrs = 0;
-              this.tileFallbackActive = false;
-            });
-            cartoLayer.on("tileerror", () => {
-              cartoErrs++;
-              if (cartoErrs >= 4) {
-                if (this.map.hasLayer(cartoLayer)) this.map.removeLayer(cartoLayer);
-                attachEsriLayers();
-              }
-            });
-          }
+          const eBase = L.tileLayer(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+            { maxNativeZoom: 16, maxZoom: 19, attribution: "Esri Dark Gray | RainViewer | Open-Meteo" }
+          ).addTo(this.map);
+          const eRef = L.tileLayer(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+            { maxNativeZoom: 16, maxZoom: 19, opacity: 0.82 }
+          ).addTo(this.map);
+          eBase.on("tileload", () => {
+            esriErrs = 0;
+            this.tileFallbackActive = false;
+          });
+          eBase.on("tileerror", () => {
+            esriErrs++;
+            if (esriErrs >= 4) {
+              if (this.map.hasLayer(eBase)) this.map.removeLayer(eBase);
+              if (this.map.hasLayer(eRef)) this.map.removeLayer(eRef);
+              attachOsmFallbackLayer();
+            }
+          });
           this.canvas.style.pointerEvents = "none";
           this.map.on("move zoom", () => {
             const c = this.map.getCenter();
@@ -21336,10 +21336,21 @@ window.__ATMOS_BUILD__ = {"version":"1.0.1","buildNumber":1,"builtAt":"2026-12-1
               opacity: 0.78
             }).addTo(this._routeMiniMap);
             let rErrs = 0;
+            let rOsmErrs = 0;
             rBase.on("tileerror", () => {
               rErrs++;
-              if (rErrs >= 4) {
-                this._renderRouteMiniMapFallbackCanvas(routeReport);
+              if (rErrs === 4) {
+                if (this._routeMiniMap.hasLayer(rBase)) this._routeMiniMap.removeLayer(rBase);
+                if (this._routeMiniMap.hasLayer(rRef)) this._routeMiniMap.removeLayer(rRef);
+                const rOsm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+                  maxNativeZoom: 19,
+                  maxZoom: 18,
+                  className: "osm-dark-fallback-tile"
+                }).addTo(this._routeMiniMap);
+                rOsm.on("tileerror", () => {
+                  rOsmErrs++;
+                  if (rOsmErrs >= 4) this._renderRouteMiniMapFallbackCanvas(routeReport);
+                });
               }
             });
             this._routeMapLayers = L.layerGroup().addTo(this._routeMiniMap);

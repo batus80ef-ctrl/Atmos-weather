@@ -159,58 +159,54 @@ export class WindyRadarMap {
       worldCopyJump: false
     });
 
-    // WebView/browser resilient dual-provider basemap:
-    // Tries CartoDB Dark Matter on WebView/https (or Esri fallback automatically on error)
+    // Key-free dual-provider basemap:
+    // 1) Esri Dark Gray Base + World_Dark_Gray_Reference (cities, borders, roads — no API key)
+    // 2) Dark-filtered OpenStreetMap fallback on Esri tile error
+    // 3) Vector coordinate grid fallback if both tile providers are offline
     this.tileFallbackActive = false;
-    let cartoErrs = 0;
     let esriErrs = 0;
-    const preferEsriPrimary = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    let osmErrs = 0;
 
-    const attachEsriLayers = () => {
-      const eBase = L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-        { maxNativeZoom: 16, maxZoom: 19, attribution: 'Esri Dark Gray | RainViewer | Open-Meteo' }
-      ).addTo(this.map);
-      const eRef = L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-        { maxNativeZoom: 16, maxZoom: 19, opacity: 0.78 }
-      ).addTo(this.map);
-      eBase.on('tileload', () => {
-        esriErrs = 0;
+    const attachOsmFallbackLayer = () => {
+      const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxNativeZoom: 19,
+        maxZoom: 19,
+        className: 'osm-dark-fallback-tile',
+        attribution: '&copy; OpenStreetMap | RainViewer | Open-Meteo'
+      }).addTo(this.map);
+      osmLayer.on('tileload', () => {
+        osmErrs = 0;
         this.tileFallbackActive = false;
       });
-      eBase.on('tileerror', () => {
-        esriErrs++;
-        if (esriErrs >= 4) {
+      osmLayer.on('tileerror', () => {
+        osmErrs++;
+        if (osmErrs >= 4) {
           this.tileFallbackActive = true;
-          if (this.map.hasLayer(eBase)) this.map.removeLayer(eBase);
-          if (this.map.hasLayer(eRef)) this.map.removeLayer(eRef);
+          if (this.map.hasLayer(osmLayer)) this.map.removeLayer(osmLayer);
         }
       });
     };
 
-    if (preferEsriPrimary) {
-      // On desktop/localhost Electron-Chromium, Esri loads cleanly; also keep CartoDB helper if Esri offline
-      attachEsriLayers();
-    } else {
-      const cartoLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-        subdomains: 'abcd',
-        maxZoom: 19,
-        crossOrigin: false,
-        attribution: '&copy; CARTO | OpenStreetMap | RainViewer'
-      }).addTo(this.map);
-      cartoLayer.on('tileload', () => {
-        cartoErrs = 0;
-        this.tileFallbackActive = false;
-      });
-      cartoLayer.on('tileerror', () => {
-        cartoErrs++;
-        if (cartoErrs >= 4) {
-          if (this.map.hasLayer(cartoLayer)) this.map.removeLayer(cartoLayer);
-          attachEsriLayers();
-        }
-      });
-    }
+    const eBase = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      { maxNativeZoom: 16, maxZoom: 19, attribution: 'Esri Dark Gray | RainViewer | Open-Meteo' }
+    ).addTo(this.map);
+    const eRef = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+      { maxNativeZoom: 16, maxZoom: 19, opacity: 0.82 }
+    ).addTo(this.map);
+    eBase.on('tileload', () => {
+      esriErrs = 0;
+      this.tileFallbackActive = false;
+    });
+    eBase.on('tileerror', () => {
+      esriErrs++;
+      if (esriErrs >= 4) {
+        if (this.map.hasLayer(eBase)) this.map.removeLayer(eBase);
+        if (this.map.hasLayer(eRef)) this.map.removeLayer(eRef);
+        attachOsmFallbackLayer();
+      }
+    });
 
     // Move canvas pointer-events through so Leaflet handles pan/zoom seamlessly
     this.canvas.style.pointerEvents = 'none';

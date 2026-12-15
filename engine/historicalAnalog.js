@@ -122,27 +122,33 @@ export async function findHistoricalClimateTwin(lat, lon, locationName, ensemble
 
   const fmtDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  // Build 10 yearly windows (±10 days around current calendar day)
-  const requests = [];
-  for (let y = 1; y <= 10; y++) {
-    const targetYear = curYear - y;
-    const center = new Date(targetYear, refDate.getMonth(), refDate.getDate());
-    const start = new Date(center.getTime() - 10 * 86400000);
-    const end = new Date(center.getTime() + 10 * 86400000);
-    // Ensure end date is safely in the past
-    if (end.getTime() < Date.now() - 5 * 86400000) {
-      requests.push(fetchArchiveDaily(lat, lon, fmtDate(start), fmtDate(end)));
-    }
-  }
+  // Fetch a single multi-year daily archive window to prevent 429 rate-limits,
+  // then filter days within +/-10 calendar days across past 5 years.
+  const fiveDaysAgo = new Date(Date.now() - 5 * 86400000);
+  const start5y = `${curYear - 5}-01-01`;
+  const endStr = fmtDate(fiveDaysAgo);
+  const targetM = refDate.getMonth();
+  const targetD = refDate.getDate();
+
+  const isWithinCalendarWindow = (isoDate) => {
+    const m = Number(isoDate.slice(5, 7)) - 1;
+    const d = Number(isoDate.slice(8, 10));
+    const yr = Number(isoDate.slice(0, 4));
+    if (yr >= curYear) return false;
+    const a = new Date(2020, targetM, targetD).getTime();
+    const b = new Date(2020, m, d).getTime();
+    const diffDays = Math.abs(b - a) / 86400000;
+    return diffDays <= 12 || Math.abs(diffDays - 365) <= 12;
+  };
 
   try {
-    const results = await Promise.allSettled(requests);
+    const archive = await fetchArchiveDaily(lat, lon, start5y, endStr);
     const candidates = [];
 
-    results.forEach((res) => {
-      if (res.status !== 'fulfilled' || !res.value?.daily?.time?.length) return;
-      const d = res.value.daily;
+    if (archive?.daily?.time?.length) {
+      const d = archive.daily;
       for (let i = 0; i < d.time.length - 3; i++) {
+        if (!isWithinCalendarWindow(d.time[i])) continue;
         const entry = {
           date: d.time[i],
           tempMean: safeNum(d.temperature_2m_mean?.[i], 8),
@@ -154,12 +160,10 @@ export async function findHistoricalClimateTwin(lat, lon, locationName, ensemble
           pressureMean: safeNum(d.pressure_msl_mean?.[i], 1013)
         };
         const sim = cosineSimilarity(currentVec, buildSynopticVector(entry));
-        // Also penalize absolute Euclidean temp/pressure offset so similarity % is physically meaningful
         const tempPenalty = Math.abs(entry.tempMean - currentPattern.tempMean) * 1.4;
         const pressPenalty = Math.abs(entry.pressureMean - currentPattern.pressureMean) * 0.45;
         const scorePct = Math.round(clamp(((sim + 1) / 2) * 100 - tempPenalty - pressPenalty, 25, 98));
 
-        // 3-day subsequent outcome
         const next3Temp = safeNum(d.temperature_2m_min?.[i + 2], entry.tempMin);
         const next3Precip = safeNum(d.precipitation_sum?.[i + 1], 0) + safeNum(d.precipitation_sum?.[i + 2], 0);
         const next3Snow = safeNum(d.snowfall_sum?.[i + 1], 0) + safeNum(d.snowfall_sum?.[i + 2], 0);
@@ -177,7 +181,7 @@ export async function findHistoricalClimateTwin(lat, lon, locationName, ensemble
 
         candidates.push({ ...entry, similarityPct: scorePct, outcome });
       }
-    });
+    }
 
     if (candidates.length === 0) {
       return generateOfflineHistoricalTwin(currentPattern, lat, lon, locationName, refDate);
