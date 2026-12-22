@@ -12,6 +12,8 @@
   <a href="https://github.com/batus80ef-ctrl/Atmos-weather/releases/latest">Son Sürüm Notları &amp; OTA</a>
   &nbsp;•&nbsp;
   <a href="https://github.com/batus80ef-ctrl/Atmos-weather/actions/workflows/build-apk.yml">CI/CD Build Durumu</a>
+  &nbsp;•&nbsp;
+  <a href="https://batu-portfolio-jet.vercel.app">🌐 Canlı Portfolyo Vitrini</a>
 </p>
 
 <p align="center">
