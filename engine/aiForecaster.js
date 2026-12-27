@@ -13,7 +13,8 @@ import {
   computeCelestialState,
   computeSectorTelemetry,
   computeValleyColdPooling,
-  computeDynamicLapseRate
+  computeDynamicLapseRate,
+  surfaceToMSLP
 } from './atmosphericPhysics.js';
 import {
   simulateHourlySnowAndPrecip,

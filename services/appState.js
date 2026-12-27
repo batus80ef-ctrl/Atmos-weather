@@ -15,6 +15,8 @@ const defaultState = {
   elevation: 39,
   unitSystem: 'C',
   experienceMode: 'standard',
+  reducedMotion: 'auto',
+  qualityMode: 'auto',
   updatedAt: 0
 };
 
@@ -27,6 +29,10 @@ function sanitizeState(raw, fallback = defaultState) {
   const elev = Number(raw?.elevation);
   const unit = raw?.unitSystem === 'F' || raw?.unitSystem === 'imperial' ? 'F' : 'C';
   const mode = raw?.experienceMode === 'expert' ? 'expert' : 'standard';
+  const reducedMotion = raw?.reducedMotion === 'on' || raw?.reducedMotion === 'off' ? raw.reducedMotion : 'auto';
+  const qualityMode = ['auto', 'high', 'balanced', 'performance'].includes(raw?.qualityMode)
+    ? raw.qualityMode
+    : 'auto';
   const cityName = typeof raw?.cityName === 'string' && raw.cityName.trim()
     ? raw.cityName.trim()
     : fallback.cityName;
@@ -38,6 +44,8 @@ function sanitizeState(raw, fallback = defaultState) {
     elevation: Number.isFinite(elev) ? Math.round(elev) : fallback.elevation,
     unitSystem: unit,
     experienceMode: mode,
+    reducedMotion,
+    qualityMode,
     updatedAt: Number(raw?.updatedAt) || Date.now()
   };
 }

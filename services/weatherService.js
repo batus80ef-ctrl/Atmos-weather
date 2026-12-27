@@ -710,7 +710,7 @@ function normalizeMultiModelResponse(forecastJson, aqJson, prevRunsJson, ensJson
   };
 }
 
-async function fetchMetNoBackupBundle(lat, lon, elevationHint = null) {
+export async function fetchMetNoBackupBundle(lat, lon, elevationHint = null) {
   const metNoUrl = `${ENDPOINTS.metNo}?lat=${Number(lat).toFixed(4)}&lon=${Number(lon).toFixed(4)}`;
   let json = null;
 
