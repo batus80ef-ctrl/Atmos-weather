@@ -1,10 +1,11 @@
 /**
  * ThreeWeatherGlobe.js — High-Precision Interactive 3D Earth Weather Globe
  * Features:
- * - Natural Earth 110m vector coastlines + country borders baked to crisp equirectangular Earth texture
- * - Bathymetric oceans, topographic continental shading & glowing urban city-lights
- * - Quaternion-based exact focusLatLon centering (immediate on open & preset snap)
- * - Live GLSL thermal gradient, Radar precip swirl, 3D glowing wind streamline arcs & Fresnel rim
+ * - Zero-seam 3D Cartesian FBM noise shader (eliminates atan +-pi branch cut seams)
+ * - Natural Earth 110m vector coastlines + country borders + bathymetry + latitude biome relief
+ * - Interactive 3D layer switcher (Satellite & Streamlines / Thermal Anomaly / Radar & Clouds)
+ * - 2D projected floating city beacons over front hemisphere + clickable quick-jump HUD
+ * - Animated 3D wind streamline ribbons + flowing particle tracers + starfield backdrop
  */
 
 import * as THREE from 'three';
@@ -26,7 +27,8 @@ const URBAN_HUBS = [
   [41.0, 29.0], [39.9, 32.8], [38.4, 27.1], [37.0, 35.3], [36.9, 30.7],
   [37.98, 23.7], [41.9, 12.5], [48.85, 2.35], [51.5, -0.1], [52.5, 13.4],
   [55.75, 37.6], [30.0, 31.2], [25.2, 55.3], [40.4, -3.7], [40.7, -74.0],
-  [35.7, 139.7], [31.2, 121.5], [40.4, 49.8], [41.7, 44.8], [44.4, 26.1]
+  [35.7, 139.7], [31.2, 121.5], [40.4, 49.8], [41.7, 44.8], [44.4, 26.1],
+  [59.3, 18.0], [48.2, 16.4], [50.1, 14.4], [36.8, 10.2], [33.9, 35.5]
 ];
 
 function clamp(v, min, max) {
@@ -50,22 +52,22 @@ function buildEarthTexture(width = 2048, height = 1024) {
   canvas.height = height;
   const ctx = canvas.getContext('2d');
 
-  // Deep ocean bathymetric gradient
+  // Deep bathymetric ocean gradient
   const oceanGrad = ctx.createLinearGradient(0, 0, 0, height);
-  oceanGrad.addColorStop(0.0, '#091b34');
-  oceanGrad.addColorStop(0.18, '#051226');
-  oceanGrad.addColorStop(0.50, '#041022');
-  oceanGrad.addColorStop(0.82, '#051226');
-  oceanGrad.addColorStop(1.0, '#091b34');
+  oceanGrad.addColorStop(0.0, '#0a2244');
+  oceanGrad.addColorStop(0.18, '#061a36');
+  oceanGrad.addColorStop(0.50, '#04142c');
+  oceanGrad.addColorStop(0.82, '#061a36');
+  oceanGrad.addColorStop(1.0, '#0a2244');
   ctx.fillStyle = oceanGrad;
   ctx.fillRect(0, 0, width, height);
 
   const toX = (lon) => ((lon + 180) / 360) * width;
   const toY = (lat) => ((90 - lat) / 180) * height;
 
-  // Faint scientific lat/lon graticule grid
+  // Ultra-subtle lat/lon micro-graticule
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
-  ctx.lineWidth = Math.max(0.8, width / 1800);
+  ctx.lineWidth = Math.max(0.75, width / 2000);
   for (let lon = -165; lon <= 165; lon += 15) {
     const x = toX(lon);
     ctx.beginPath();
@@ -81,7 +83,7 @@ function buildEarthTexture(width = 2048, height = 1024) {
     ctx.stroke();
   }
 
-  // Decode Natural Earth 110m landmasses & render coastal shelf + terrain
+  // Decode Natural Earth 110m landmasses
   const landArcs = decodeTopoArcs(WORLD_LAND_TOPO);
   const traceRing = (pts) => {
     if (!pts.length) return;
@@ -101,29 +103,32 @@ function buildEarthTexture(width = 2048, height = 1024) {
     }
   }
 
-  // Shallow continental shelf glow outside coastlines
+  // Shallow continental shelf turquoise halo outside coastlines
   ctx.save();
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.22)';
-  ctx.lineWidth = width / 260;
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+  ctx.lineWidth = width / 220;
   ctx.stroke();
   ctx.restore();
 
-  // Landmass fill with polar-to-equatorial shading
+  // Crisp, vivid natural biome gradient across latitudes (Polar -> Temperate -> Subtropical -> Tropics)
   const landGrad = ctx.createLinearGradient(0, 0, 0, height);
-  landGrad.addColorStop(0.0, '#1e2c44');
-  landGrad.addColorStop(0.24, '#13263c');
-  landGrad.addColorStop(0.50, '#112938');
-  landGrad.addColorStop(0.76, '#13263c');
-  landGrad.addColorStop(1.0, '#1e2c44');
+  landGrad.addColorStop(0.0, '#3a4e68'); // Arctic ice sheet / tundra
+  landGrad.addColorStop(0.14, '#243c44'); // Boreal pine
+  landGrad.addColorStop(0.28, '#1a4236'); // Temperate Mediterranean / Europe forest
+  landGrad.addColorStop(0.36, '#314434'); // Arid subtropical belt (Sahara/Arabia)
+  landGrad.addColorStop(0.49, '#143c2e'); // Equatorial rainforest
+  landGrad.addColorStop(0.64, '#284235'); // Southern savanna
+  landGrad.addColorStop(0.84, '#233b48'); // Sub-antarctic
+  landGrad.addColorStop(1.0, '#4a607a'); // Antarctic ice
   ctx.fillStyle = landGrad;
   ctx.fill('evenodd');
 
-  // Crisp bright coastal outline
-  ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
-  ctx.lineWidth = Math.max(1.0, width / 1150);
+  // High-contrast crisp shoreline vector outline
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+  ctx.lineWidth = Math.max(1.1, width / 1100);
   ctx.stroke();
 
-  // Internal country borders (ultra subtle technical line)
+  // Internal country borders
   const borderArcs = decodeTopoArcs(WORLD_COUNTRIES_TOPO);
   ctx.beginPath();
   for (const g of WORLD_COUNTRIES_TOPO.geometries) {
@@ -133,18 +138,18 @@ function buildEarthTexture(width = 2048, height = 1024) {
       g.a.forEach((poly) => poly.forEach((ringArcs) => traceRing(extractRingFromArcIndices(ringArcs, borderArcs))));
     }
   }
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.20)';
-  ctx.lineWidth = Math.max(0.6, width / 2200);
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.24)';
+  ctx.lineWidth = Math.max(0.65, width / 2100);
   ctx.stroke();
 
-  // Urban night illumination clusters
+  // Warm city light clusters
   for (const [lat, lon] of URBAN_HUBS) {
     const cx = toX(lon);
     const cy = toY(lat);
-    const rad = width * 0.011;
+    const rad = width * 0.0085;
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    g.addColorStop(0, 'rgba(253, 224, 71, 0.72)');
-    g.addColorStop(0.35, 'rgba(251, 146, 60, 0.28)');
+    g.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+    g.addColorStop(0.35, 'rgba(251, 146, 60, 0.34)');
     g.addColorStop(1, 'rgba(251, 146, 60, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -154,6 +159,11 @@ function buildEarthTexture(width = 2048, height = 1024) {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false; // Zero UV seam artifacts at u=0/1 wrap boundary!
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
@@ -175,6 +185,7 @@ void main() {
 }
 `;
 
+// Seam-free 3D Cartesian FBM noise shader (never touches atan branch cut!)
 const GLOBE_FRAG = /* glsl */ `
 precision highp float;
 
@@ -189,90 +200,109 @@ uniform float uBaseTemp;
 uniform float uCloudCover;
 uniform float uPrecip;
 uniform float uLayerMode;
-uniform vec2 uActiveLatLon;
+uniform vec3 uActiveDir;
 
-float hash21(vec2 p) {
-  p = fract(p * vec2(127.1, 311.7));
-  p += dot(p, p + 41.2);
-  return fract(p.x * p.y);
+float hash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
 }
 
-float noise2(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
+float noise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
+
+  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+  float nx00 = mix(n000, n100, f.x);
+  float nx10 = mix(n010, n110, f.x);
+  float nx01 = mix(n001, n101, f.x);
+  float nx11 = mix(n011, n111, f.x);
+
+  float nxy0 = mix(nx00, nx10, f.y);
+  float nxy1 = mix(nx01, nx11, f.y);
+  return mix(nxy0, nxy1, f.z);
 }
 
-float fbm(vec2 p) {
+float fbm3(vec3 p) {
   float v = 0.0;
   float a = 0.5;
   for (int i = 0; i < 4; i++) {
-    v += a * noise2(p);
-    p *= 2.05;
+    v += a * noise3(p);
+    p = p * 2.07 + vec3(1.3, 0.7, 2.1);
     a *= 0.5;
   }
   return v;
 }
 
-vec2 posToLatLon(vec3 p) {
-  float lat = degrees(asin(clamp(p.y, -1.0, 1.0)));
-  float lon = degrees(atan(p.z, -p.x)) - 180.0;
-  if (lon < -180.0) lon += 360.0;
-  return vec2(lat, lon);
-}
-
 vec3 tempPalette(float tC) {
-  float k = clamp((tC + 15.0) / 50.0, 0.0, 1.0);
-  vec3 cold = vec3(0.18, 0.54, 1.0);
-  vec3 cool = vec3(0.16, 0.84, 0.82);
-  vec3 mild = vec3(0.95, 0.78, 0.22);
-  vec3 hot = vec3(0.96, 0.28, 0.22);
-  if (k < 0.35) return mix(cold, cool, k / 0.35);
-  if (k < 0.68) return mix(cool, mild, (k - 0.35) / 0.33);
-  return mix(mild, hot, (k - 0.68) / 0.32);
+  float k = clamp((tC + 14.0) / 48.0, 0.0, 1.0);
+  vec3 cold = vec3(0.16, 0.56, 1.0);
+  vec3 cool = vec3(0.14, 0.85, 0.84);
+  vec3 mild = vec3(0.96, 0.78, 0.20);
+  vec3 hot = vec3(0.96, 0.26, 0.22);
+  if (k < 0.34) return mix(cold, cool, k / 0.34);
+  if (k < 0.67) return mix(cool, mild, (k - 0.34) / 0.33);
+  return mix(mild, hot, (k - 0.67) / 0.33);
 }
 
 void main() {
-  vec2 ll = posToLatLon(vLocalPos);
+  vec3 p = normalize(vLocalPos);
   vec3 earth = texture2D(uEarthTex, vUv).rgb;
 
-  // Regional thermal heatmap overlay
-  float latDelta = (uActiveLatLon.x - ll.x) * 0.45;
-  float fieldNoise = (fbm(vec2(ll.y * 0.08 + uTime * 0.012, ll.x * 0.08)) - 0.5) * 7.5;
-  vec3 heatCol = tempPalette(uBaseTemp + latDelta + fieldNoise);
-  float heatMix = uLayerMode > 1.5 ? 0.46 : 0.16;
+  // Fine 3D relief micro-modulation so land never looks flat
+  float terrainMicro = fbm3(p * 26.0);
+  earth *= 0.92 + 0.16 * terrainMicro;
+
+  // Spherical latitudinal + synoptic noise thermal field (0 meridian seam!)
+  vec3 act = normalize(uActiveDir);
+  float latBias = (asin(clamp(act.y, -1.0, 1.0)) - asin(clamp(p.y, -1.0, 1.0))) * 26.0;
+  float thermalWave = (fbm3(p * 5.2 + vec3(uTime * 0.015, 0.0, -uTime * 0.012)) - 0.5) * 9.0;
+  vec3 heatCol = tempPalette(uBaseTemp + latBias + thermalWave);
+
+  // Layer modes: 0 = Satellite+Radar/Flow (clean crisp map), 1 = Thermal Heatmap, 2 = Cloud & Precip Focus
+  float heatMix = (uLayerMode > 0.5 && uLayerMode < 1.5) ? 0.52 : 0.06;
   vec3 base = mix(earth, heatCol, heatMix);
 
-  // Swirling volumetric synoptic cloud & precip echo overlay
-  vec2 swirlUv = vec2(ll.y * 0.065 - uTime * 0.02, ll.x * 0.065 + sin(uTime * 0.15) * 0.03);
-  float cloud = smoothstep(0.46 - uCloudCover * 0.18, 0.84, fbm(swirlUv));
-  base = mix(base, vec3(0.86, 0.94, 1.0), cloud * (0.20 + uCloudCover * 0.32));
+  // Crisp wispy 3D rotating cloud deck (preserve coastlines & borders)
+  vec3 cPos = p * 6.5 + vec3(-uTime * 0.028, uTime * 0.008, uTime * 0.022);
+  float cWarp = fbm3(cPos * 0.65);
+  float cloud = smoothstep(0.54 - uCloudCover * 0.18, 0.88, fbm3(cPos + cWarp * 0.75));
+  float cloudAlpha = (uLayerMode > 1.5 ? 0.42 : 0.18) + uCloudCover * 0.24;
+  base = mix(base, vec3(0.88, 0.95, 1.0), cloud * clamp(cloudAlpha, 0.08, 0.56));
 
-  if (uPrecip > 0.08) {
-    float precipCell = smoothstep(0.60, 0.88, fbm(swirlUv * 1.9 + vec2(uTime * 0.035, 0.0)));
-    base = mix(base, vec3(0.20, 0.84, 1.0), precipCell * clamp(uPrecip / 4.0, 0.12, 0.62));
+  // Radar dBZ precipitation echoes when active or in Radar layer mode
+  if (uPrecip > 0.05 || uLayerMode > 1.5) {
+    float pField = fbm3(p * 11.0 + vec3(uTime * 0.04, -uTime * 0.02, 0.0));
+    float pMask = smoothstep(0.58, 0.84, pField);
+    vec3 echoCol = mix(vec3(0.16, 0.82, 0.62), vec3(0.98, 0.75, 0.14), smoothstep(0.72, 0.86, pField));
+    float pStrength = uLayerMode > 1.5 ? clamp(0.28 + uPrecip * 0.12, 0.28, 0.72) : clamp(uPrecip * 0.16, 0.14, 0.55);
+    base = mix(base, echoCol, pMask * pStrength);
   }
 
-  // Active station pulsing target reticle
-  float dStation = length((ll - uActiveLatLon) * vec2(1.0, cos(radians(uActiveLatLon.x))));
-  float pulse = 0.5 + 0.5 * sin(uTime * 3.8);
-  float ring = smoothstep(0.38, 0.05, abs(dStation - (1.1 + pulse * 0.7)));
-  float core = smoothstep(0.75, 0.15, dStation);
-  base += vec3(0.25, 0.90, 1.0) * (ring * 0.65 + core * 0.42);
+  // Seam-free geodesic beacon ring centered on active city
+  float angDeg = degrees(acos(clamp(dot(p, act), -1.0, 1.0)));
+  float pulse = 0.5 + 0.5 * sin(uTime * 3.5);
+  float ring = smoothstep(0.32, 0.04, abs(angDeg - (1.05 + pulse * 0.75)));
+  float core = smoothstep(0.72, 0.12, angDeg);
+  base += vec3(0.28, 0.90, 1.0) * (ring * 0.75 + core * 0.48);
 
-  // Specular ocean glint + Fresnel atmospheric blue rim
+  // Crisp solar directional lighting + atmospheric Fresnel sapphire limb glow
   vec3 N = normalize(vNormal);
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
-  vec3 lightDir = normalize(vec3(0.55, 0.45, 0.72));
-  float diff = 0.62 + 0.38 * max(dot(N, lightDir), 0.0);
-  float fresnel = pow(1.0 - max(dot(N, viewDir), 0.0), 3.2);
+  vec3 lightDir = normalize(vec3(0.48, 0.42, 0.78));
+  float diff = 0.68 + 0.34 * max(dot(N, lightDir), 0.0);
+  float fresnel = pow(1.0 - max(dot(N, viewDir), 0.0), 2.8);
 
-  vec3 col = base * diff + vec3(0.24, 0.74, 1.0) * fresnel * 0.72;
+  vec3 col = base * diff + vec3(0.22, 0.72, 1.0) * fresnel * 0.76;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -289,6 +319,7 @@ export class ThreeWeatherGlobe {
 
     this.lat = 41.0082;
     this.lon = 28.9784;
+    this.cityName = 'İstanbul';
     this.weather = {
       tempC: 12,
       windKmh: 18,
@@ -300,15 +331,17 @@ export class ThreeWeatherGlobe {
 
     this.currentQuat = new THREE.Quaternion();
     this.targetQuat = new THREE.Quaternion();
-    this.distance = 2.15;
-    this.targetDistance = 2.15;
+    this.distance = 2.05;
+    this.targetDistance = 2.05;
 
     this.dragging = false;
     this.dragMoved = false;
     this.lastPtr = { x: 0, y: 0 };
 
     this.pinMeshes = [];
+    this.pinBadges = [];
     this.streamlines = [];
+    this.flowTracers = [];
     this.init();
   }
 
@@ -327,15 +360,38 @@ export class ThreeWeatherGlobe {
       this.canvas.style.touchAction = 'none';
       this.container.appendChild(this.canvas);
 
+      // Floating 2D projected city pins layer
+      this.pinLayerEl = document.createElement('div');
+      this.pinLayerEl.className = 'globe-pin-layer';
+      this.container.appendChild(this.pinLayerEl);
+
+      // Top HUD: Title + Interactive 3D Layer Switcher + Preset City Chips
       this.hudEl = document.createElement('div');
       this.hudEl.className = 'globe-hud-overlay';
       this.hudEl.innerHTML = `
-        <div class="globe-hud-badge">🌍 3D Canlı Akış Küresi • Döndür / Yakınlaştır / Şehre Tıkla</div>
+        <div class="globe-hud-left">
+          <div class="globe-hud-badge">🌍 3D Canlı Küre • Sürükle / Yakınlaştır</div>
+          <div class="globe-layer-pills" role="group" aria-label="Küre Katmanı">
+            <button type="button" class="globe-layer-pill active" data-globe-layer="0">🛰️ Uydu &amp; Akış</button>
+            <button type="button" class="globe-layer-pill" data-globe-layer="1">🌡️ Termal</button>
+            <button type="button" class="globe-layer-pill" data-globe-layer="2">🌧️ Radar &amp; Bulut</button>
+          </div>
+        </div>
         <div class="globe-city-chips">
           ${PRESET_MARKERS.map((m) => `<button type="button" class="globe-city-chip" data-lat="${m.lat}" data-lon="${m.lon}" data-name="${m.name}" data-elev="${m.elevation}">${m.name}</button>`).join('')}
         </div>
       `;
       this.container.appendChild(this.hudEl);
+
+      this.hudEl.querySelectorAll('.globe-layer-pill').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const mode = Number(btn.dataset.globeLayer || 0);
+          this.weather.layerMode = mode;
+          if (this.globeUniforms) this.globeUniforms.uLayerMode.value = mode;
+          this.hudEl.querySelectorAll('.globe-layer-pill').forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
 
       this.hudEl.querySelectorAll('.globe-city-chip').forEach((btn) => {
         btn.addEventListener('click', (e) => {
@@ -344,6 +400,7 @@ export class ThreeWeatherGlobe {
           const lon = Number(btn.dataset.lon);
           const name = btn.dataset.name;
           const elev = Number(btn.dataset.elev);
+          this.cityName = name;
           this.focusLatLon(lat, lon, 1.88, false);
           this.onSelectLocation?.(lat, lon, name, elev);
         });
@@ -355,10 +412,12 @@ export class ThreeWeatherGlobe {
         alpha: true,
         powerPreference: 'default'
       });
-      this.renderer.setClearColor(0x030712, 0.92);
+      this.renderer.setClearColor(0x030916, 0.96);
 
       this.scene = new THREE.Scene();
       this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 30);
+
+      this.buildStarfield();
 
       this.globeGroup = new THREE.Group();
       this.scene.add(this.globeGroup);
@@ -373,10 +432,10 @@ export class ThreeWeatherGlobe {
         uCloudCover: { value: 0.35 },
         uPrecip: { value: 0 },
         uLayerMode: { value: 0 },
-        uActiveLatLon: { value: new THREE.Vector2(this.lat, this.lon) }
+        uActiveDir: { value: latLonToVec3(this.lat, this.lon, 1).normalize() }
       };
 
-      const segs = this.quality.globeSegments || 56;
+      const segs = this.quality.globeSegments || 64;
       this.globeMesh = new THREE.Mesh(
         new THREE.SphereGeometry(1, segs, segs),
         new THREE.ShaderMaterial({
@@ -387,11 +446,12 @@ export class ThreeWeatherGlobe {
       );
       this.globeGroup.add(this.globeMesh);
 
-      const haloGeo = new THREE.SphereGeometry(1.06, segs, segs);
+      // Soft sapphire outer atmosphere shell
+      const haloGeo = new THREE.SphereGeometry(1.055, segs, segs);
       const haloMat = new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.16,
         side: THREE.BackSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false
@@ -400,13 +460,30 @@ export class ThreeWeatherGlobe {
 
       this.buildCityPins();
       this.buildWindStreamlines();
-      this.focusLatLon(this.lat, this.lon, 2.05, true);
+      this.focusLatLon(this.lat, this.lon, 2.02, true);
       this.bindPointerEvents();
       this.resize();
     } catch (err) {
       console.warn('[ThreeWeatherGlobe] Init fallback:', err);
       this.renderFallbackCard();
     }
+  }
+
+  buildStarfield() {
+    const starCount = 240;
+    const pos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const r = 6 + Math.random() * 8;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      pos[i * 3 + 1] = r * Math.cos(phi);
+      pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: 0xbae6fd, size: 0.035, transparent: true, opacity: 0.48 });
+    this.scene.add(new THREE.Points(geo, mat));
   }
 
   renderFallbackCard() {
@@ -416,47 +493,142 @@ export class ThreeWeatherGlobe {
   }
 
   buildCityPins() {
-    const pinGeo = new THREE.SphereGeometry(0.015, 12, 12);
-    PRESET_MARKERS.forEach((m) => {
-      const mat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const pinGeo = new THREE.SphereGeometry(0.012, 10, 10);
+    this.pinMeshes.forEach((m) => this.globeGroup.remove(m));
+    this.pinMeshes = [];
+    if (this.pinLayerEl) this.pinLayerEl.innerHTML = '';
+    this.pinBadges = [];
+
+    const createBadge = (marker, isActiveCustom = false) => {
+      const mat = new THREE.MeshBasicMaterial({ color: isActiveCustom ? 0x38bdf8 : 0xfbbf24 });
       const mesh = new THREE.Mesh(pinGeo, mat);
-      mesh.position.copy(latLonToVec3(m.lat, m.lon, 1.012));
-      mesh.userData = { ...m };
+      const localPos = latLonToVec3(marker.lat, marker.lon, 1.012);
+      mesh.position.copy(localPos);
+      mesh.userData = { ...marker, isActiveCustom };
       this.globeGroup.add(mesh);
       this.pinMeshes.push(mesh);
-    });
+
+      if (this.pinLayerEl) {
+        const badge = document.createElement('button');
+        badge.type = 'button';
+        badge.className = `globe-pin-badge${isActiveCustom ? ' active' : ''}`;
+        badge.innerHTML = `<span class="globe-pin-dot"></span><span>${marker.name}</span>`;
+        badge.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.cityName = marker.name;
+          this.focusLatLon(marker.lat, marker.lon, 1.88, false);
+          this.onSelectLocation?.(marker.lat, marker.lon, marker.name, marker.elevation);
+        });
+        this.pinLayerEl.appendChild(badge);
+        this.pinBadges.push({ el: badge, localPos: localPos.clone(), marker, isActiveCustom });
+      }
+    };
+
+    PRESET_MARKERS.forEach((m) => createBadge(m, false));
+
+    // Active custom station pin if not already in presets
+    const nearPreset = PRESET_MARKERS.some(
+      (p) => Math.hypot(p.lat - this.lat, p.lon - this.lon) < 0.25
+    );
+    if (!nearPreset && this.cityName) {
+      createBadge({ name: this.cityName, lat: this.lat, lon: this.lon, elevation: 0 }, true);
+    }
+  }
+
+  updateProjectedPins(w, h) {
+    if (!this.pinBadges.length || !this.camera) return;
+    const worldVec = new THREE.Vector3();
+    const projected = [];
+    for (const item of this.pinBadges) {
+      const isMatch =
+        item.isActiveCustom ||
+        (Math.abs(item.marker.lat - this.lat) < 0.25 && Math.abs(item.marker.lon - this.lon) < 0.25);
+      item.el.classList.toggle('active', isMatch);
+
+      worldVec.copy(item.localPos).applyQuaternion(this.currentQuat);
+      if (worldVec.z < 0.16) {
+        item.el.style.display = 'none';
+        continue;
+      }
+      const ndc = worldVec.clone().project(this.camera);
+      const sx = (ndc.x * 0.5 + 0.5) * w;
+      const sy = (-ndc.y * 0.5 + 0.5) * h;
+      if (sx < -40 || sx > w + 40 || sy < 52 || sy > h + 20) {
+        item.el.style.display = 'none';
+        continue;
+      }
+      const horizonFade = clamp((worldVec.z - 0.16) / 0.22, 0.25, 1);
+      projected.push({ item, sx, sy, horizonFade, isMatch });
+    }
+
+    // Prioritize active station & outer landmarks; collapse overlapping text into glowing dots
+    projected.sort((a, b) => (b.isMatch ? 1 : 0) - (a.isMatch ? 1 : 0));
+    const placedLabels = [];
+    for (const p of projected) {
+      const collides = placedLabels.some((o) => Math.abs(o.sx - p.sx) < 68 && Math.abs(o.sy - p.sy) < 22);
+      p.item.el.classList.toggle('dot-only', collides && !p.isMatch);
+      if (!collides || p.isMatch) placedLabels.push(p);
+      p.item.el.style.display = 'inline-flex';
+      p.item.el.style.opacity = p.horizonFade.toFixed(2);
+      p.item.el.style.left = `${p.sx.toFixed(1)}px`;
+      p.item.el.style.top = `${p.sy.toFixed(1)}px`;
+    }
   }
 
   buildWindStreamlines() {
     this.streamlines.forEach((s) => this.globeGroup.remove(s.line));
     this.streamlines = [];
+    if (this.flowPointsMesh) {
+      this.globeGroup.remove(this.flowPointsMesh);
+      this.flowPointsMesh = null;
+    }
+    this.flowTracers = [];
 
-    const count = this.quality.streamlineCount || 44;
+    const count = this.quality.streamlineCount || 52;
     const windRad = ((Number(this.weather.windDirDeg || 240) - 180) * Math.PI) / 180;
-    const dLat = Math.cos(windRad) * 2.3;
-    const dLon = Math.sin(windRad) * 2.9;
+    const dLat = Math.cos(windRad) * 2.8;
+    const dLon = Math.sin(windRad) * 3.4;
 
+    const tracerPos = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      const baseLat = this.lat + (Math.random() - 0.5) * 26;
-      const baseLon = this.lon + (Math.random() - 0.5) * 34;
+      const baseLat = this.lat + (Math.random() - 0.5) * 28;
+      const baseLon = this.lon + (Math.random() - 0.5) * 38;
       const pts = [];
-      const steps = 8;
+      const steps = 10;
       for (let k = 0; k < steps; k++) {
         const t = k / (steps - 1);
-        const curveLat = baseLat + dLat * t + Math.sin(t * Math.PI) * 0.7;
+        const curveLat = baseLat + dLat * t + Math.sin(t * Math.PI) * 0.65;
         const curveLon = baseLon + dLon * t;
-        pts.push(latLonToVec3(curveLat, curveLon, 1.02 + Math.sin(t * Math.PI) * 0.01));
+        pts.push(latLonToVec3(curveLat, curveLon, 1.022 + Math.sin(t * Math.PI) * 0.01));
       }
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = new THREE.LineBasicMaterial({
-        color: i % 3 === 0 ? 0x38bdf8 : 0x67e8f9,
+        color: i % 3 === 0 ? 0x38bdf8 : 0x7dd3fc,
         transparent: true,
-        opacity: 0.52
+        opacity: 0.45
       });
       const line = new THREE.Line(geo, mat);
       this.globeGroup.add(line);
-      this.streamlines.push({ line, mat, phase: Math.random() * Math.PI * 2 });
+      const phase = Math.random();
+      this.streamlines.push({ line, mat, pts, phase: phase * Math.PI * 2 });
+
+      const p0 = pts[Math.floor(phase * (pts.length - 1))];
+      tracerPos[i * 3] = p0.x;
+      tracerPos[i * 3 + 1] = p0.y;
+      tracerPos[i * 3 + 2] = p0.z;
+      this.flowTracers.push({ pts, phase });
     }
+
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(tracerPos, 3));
+    const pMat = new THREE.PointsMaterial({
+      color: 0xe0f2fe,
+      size: 0.016,
+      transparent: true,
+      opacity: 0.92
+    });
+    this.flowPointsMesh = new THREE.Points(pGeo, pMat);
+    this.globeGroup.add(this.flowPointsMesh);
   }
 
   bindPointerEvents() {
@@ -516,6 +688,7 @@ export class ThreeWeatherGlobe {
     const hitPins = this.raycaster.intersectObjects(this.pinMeshes, false);
     if (hitPins.length > 0) {
       const m = hitPins[0].object.userData;
+      this.cityName = m.name;
       this.focusLatLon(m.lat, m.lon, 1.88, false);
       this.onSelectLocation?.(m.lat, m.lon, m.name, m.elevation);
       return;
@@ -527,18 +700,19 @@ export class ThreeWeatherGlobe {
       const lat = (Math.asin(clamp(p.y, -1, 1)) * 180) / Math.PI;
       let lon = (Math.atan2(p.z, -p.x) * 180) / Math.PI - 180;
       if (lon < -180) lon += 360;
+      this.cityName = `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`;
       this.focusLatLon(lat, lon, 1.98, false);
       this.onSelectLocation?.(Number(lat.toFixed(3)), Number(lon.toFixed(3)), null, null);
     }
   }
 
-  focusLatLon(lat, lon, distance = 2.05, immediate = false) {
+  focusLatLon(lat, lon, distance = 2.02, immediate = false) {
     this.lat = lat;
     this.lon = lon;
-    if (this.globeUniforms) {
-      this.globeUniforms.uActiveLatLon.value.set(lat, lon);
-    }
     const dir = latLonToVec3(lat, lon, 1).normalize();
+    if (this.globeUniforms) {
+      this.globeUniforms.uActiveDir.value.copy(dir);
+    }
     // Exact quaternion rotating `dir` so north points upright and target location faces camera (+Z)
     const q1 = new THREE.Quaternion().setFromUnitVectors(dir, new THREE.Vector3(0, 0, 1));
     const rotatedNorth = new THREE.Vector3(0, 1, 0).applyQuaternion(q1);
@@ -557,18 +731,22 @@ export class ThreeWeatherGlobe {
 
   updateWeatherData(data = {}) {
     Object.assign(this.weather, data);
+    if (data.cityName) this.cityName = data.cityName;
     if (data.lat != null && data.lon != null) {
       const moved = Math.abs(data.lat - this.lat) > 0.1 || Math.abs(data.lon - this.lon) > 0.1;
       this.lat = data.lat;
       this.lon = data.lon;
-      if (moved) this.focusLatLon(this.lat, this.lon, this.targetDistance, false);
+      if (moved) {
+        this.focusLatLon(this.lat, this.lon, this.targetDistance, false);
+        this.buildCityPins();
+      }
     }
     if (this.globeUniforms) {
       this.globeUniforms.uBaseTemp.value = Number(this.weather.tempC ?? 12);
       this.globeUniforms.uCloudCover.value = clamp(Number(this.weather.cloudPct ?? 35) / 100, 0, 1);
       this.globeUniforms.uPrecip.value = Number(this.weather.precipMm ?? 0);
       this.globeUniforms.uLayerMode.value = Number(this.weather.layerMode ?? 0);
-      this.globeUniforms.uActiveLatLon.value.set(this.lat, this.lon);
+      this.globeUniforms.uActiveDir.value.copy(latLonToVec3(this.lat, this.lon, 1).normalize());
     }
     this.buildWindStreamlines();
   }
@@ -605,6 +783,8 @@ export class ThreeWeatherGlobe {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this._vpW = w;
+    this._vpH = h;
   }
 
   loop(now) {
@@ -623,7 +803,30 @@ export class ThreeWeatherGlobe {
     const windSpeedFactor = clamp(Number(this.weather.windKmh || 16) / 18, 0.5, 4.0);
     for (let i = 0; i < this.streamlines.length; i++) {
       const s = this.streamlines[i];
-      s.mat.opacity = 0.25 + 0.58 * (0.5 + 0.5 * Math.sin(t * 2.8 * windSpeedFactor + s.phase));
+      s.mat.opacity = 0.22 + 0.48 * (0.5 + 0.5 * Math.sin(t * 2.5 * windSpeedFactor + s.phase));
+    }
+
+    if (this.flowPointsMesh && this.flowTracers.length) {
+      const attr = this.flowPointsMesh.geometry.getAttribute('position');
+      const arr = attr.array;
+      for (let i = 0; i < this.flowTracers.length; i++) {
+        const ft = this.flowTracers[i];
+        const u = (ft.phase + t * 0.28 * windSpeedFactor) % 1;
+        const fIdx = u * (ft.pts.length - 1);
+        const i0 = Math.floor(fIdx);
+        const i1 = Math.min(ft.pts.length - 1, i0 + 1);
+        const frac = fIdx - i0;
+        const a = ft.pts[i0];
+        const b = ft.pts[i1];
+        arr[i * 3] = a.x + (b.x - a.x) * frac;
+        arr[i * 3 + 1] = a.y + (b.y - a.y) * frac;
+        arr[i * 3 + 2] = a.z + (b.z - a.z) * frac;
+      }
+      attr.needsUpdate = true;
+    }
+
+    if (this._vpW && this._vpH) {
+      this.updateProjectedPins(this._vpW, this._vpH);
     }
 
     this.renderer.render(this.scene, this.camera);

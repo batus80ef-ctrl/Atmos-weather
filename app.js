@@ -449,6 +449,7 @@ function syncVisualsAtOffset(offset) {
       weatherGlobe.updateWeatherData({
         lat: state.location.latitude,
         lon: state.location.longitude,
+        cityName: state.location.name,
         tempC: ens.temperature_2m[idx],
         windKmh: ens.wind_speed_10m[idx],
         windDirDeg: ens.wind_direction_10m[idx],

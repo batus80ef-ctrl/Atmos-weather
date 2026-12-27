@@ -10,9 +10,36 @@
  */
 
 import { clamp, safeDiv, safeNum, MODELS } from '../services/weatherService.js';
+import { surfaceToMSLP } from '../engine/atmosphericPhysics.js';
 import { PRECIP_PHASES } from '../engine/precipitationSnowPhysics.js';
 import { exportAndShareNativeOrWeb } from '../services/nativeBridge.js';
 import { renderNeonHourlySpline, resizeAllECharts } from '../visuals/EChartsPanel.js';
+import { WORLD_LAND_TOPO, WORLD_COUNTRIES_TOPO, decodeTopoArcs, extractRingFromArcIndices } from '../visuals/worldAtlasData.js';
+
+let _miniRadarAtlasCache = null;
+function getMiniRadarAtlas() {
+  if (_miniRadarAtlasCache) return _miniRadarAtlasCache;
+  const landArcs = decodeTopoArcs(WORLD_LAND_TOPO);
+  const borderArcs = decodeTopoArcs(WORLD_COUNTRIES_TOPO);
+  const landRings = [];
+  for (const g of WORLD_LAND_TOPO.rings || []) {
+    if (g.t === 0) {
+      g.a.forEach((ra) => landRings.push(extractRingFromArcIndices(ra, landArcs)));
+    } else {
+      g.a.forEach((poly) => poly.forEach((ra) => landRings.push(extractRingFromArcIndices(ra, landArcs))));
+    }
+  }
+  const borderLines = [];
+  for (const g of WORLD_COUNTRIES_TOPO.geometries || []) {
+    if (g.t === 0) {
+      g.a.forEach((ra) => borderLines.push(extractRingFromArcIndices(ra, borderArcs)));
+    } else {
+      g.a.forEach((poly) => poly.forEach((ra) => borderLines.push(extractRingFromArcIndices(ra, borderArcs))));
+    }
+  }
+  _miniRadarAtlasCache = { landRings, borderLines };
+  return _miniRadarAtlasCache;
+}
 
 let _svgSeq = 0;
 let _isScrubbingActive = false;
@@ -574,13 +601,19 @@ export class DashboardUI {
 
   renderHeaderMetrics(analysis, bundle, activeOffset = 0) {
     const idx = clamp(analysis.nowIdx + activeOffset, 0, analysis.ensemble.times.length - 1);
+    const surfP = safeNum(analysis.ensemble.surface_pressure[idx], 1013);
+    const pressMsl = safeNum(
+      analysis.ensemble.pressure_msl?.[idx],
+      surfaceToMSLP(surfP, analysis.ensemble.targetElevation || 0, analysis.ensemble.temperature_2m[idx])
+    );
     const snap = {
       time: analysis.ensemble.times[idx],
       temp: analysis.ensemble.temperature_2m[idx],
       apparent: analysis.ensemble.apparent_temperature[idx],
       rh: analysis.ensemble.relative_humidity_2m[idx],
       dew: analysis.ensemble.dew_point_2m[idx],
-      press: analysis.ensemble.surface_pressure[idx],
+      press: surfP,
+      pressMsl,
       wind: analysis.ensemble.wind_speed_10m[idx],
       gust: analysis.ensemble.wind_gusts_10m[idx],
       windDir: analysis.ensemble.wind_direction_10m[idx],
@@ -732,20 +765,30 @@ export class DashboardUI {
     if (baroTrendBadge) baroTrendBadge.textContent = trendTxt;
     const baroDialReadout = document.getElementById('baro-dial-readout');
     const baroSensorInline = document.getElementById('baro-sensor-inline');
+    const isHighAltitude = Math.abs(snap.pressMsl - snap.press) >= 8;
 
     if (this.hasPressureSensor && this.sensorPressureHpa !== null) {
       const diffP = this.sensorPressureHpa - snap.press;
       document.getElementById('kpi-pressure').textContent = `Sensör: ${this.sensorPressureHpa.toFixed(1)} hPa`;
-      if (baroDialReadout) baroDialReadout.textContent = `${this.sensorPressureHpa.toFixed(1)} hPa`;
+      if (baroDialReadout) baroDialReadout.textContent = `${snap.pressMsl.toFixed(1)} hPa (QNH)`;
       if (baroSensorInline) baroSensorInline.textContent = `Sensör Farkı: ${diffP >= 0 ? '+' : ''}${diffP.toFixed(1)} hPa`;
       if (sensorBadge) {
         sensorBadge.textContent = `Fark: ${diffP >= 0 ? '+' : ''}${diffP.toFixed(1)} hPa`;
         sensorBadge.classList.remove('hidden');
       }
     } else {
-      document.getElementById('kpi-pressure').textContent = `${snap.press.toFixed(1)} hPa`;
-      if (baroDialReadout) baroDialReadout.textContent = `${snap.press.toFixed(1)} hPa`;
-      if (baroSensorInline) baroSensorInline.textContent = 'Model Basıncı (MSL)';
+      document.getElementById('kpi-pressure').textContent = isHighAltitude
+        ? `${snap.pressMsl.toFixed(1)} hPa`
+        : `${snap.press.toFixed(1)} hPa`;
+      if (isHighAltitude) {
+        document.getElementById('kpi-pressure-sub').textContent = `İstasyon ${snap.press.toFixed(0)} hPa • ${trendTxt}`;
+      }
+      if (baroDialReadout) baroDialReadout.textContent = `${snap.pressMsl.toFixed(1)} hPa`;
+      if (baroSensorInline) {
+        baroSensorInline.textContent = isHighAltitude
+          ? `QNH • İstasyon: ${snap.press.toFixed(1)} hPa`
+          : 'Deniz Seviyesi (QNH)';
+      }
       if (sensorBadge) {
         sensorBadge.classList.add('hidden');
       }
@@ -774,7 +817,7 @@ export class DashboardUI {
     const edFeels = document.getElementById('ed-feels');
     if (edWind) edWind.textContent = `${this.fmtSpeed(snap.wind)} • ${Math.round(snap.windDir)}°`;
     if (edHumidity) edHumidity.textContent = `%${Math.round(snap.rh)} • ${this.fmtTemp(snap.dew, false)}°`;
-    if (edPressure) edPressure.textContent = `${snap.press.toFixed(0)} hPa`;
+    if (edPressure) edPressure.textContent = `${snap.pressMsl.toFixed(0)} hPa`;
     if (edUv) edUv.textContent = `${uvVal} • EAQI ${Math.round(eaqi)}`;
     if (edFeels) edFeels.textContent = `${this.fmtTemp(snap.apparent, false)}° (Tw ${this.fmtTemp(sim.wetBulbC, false)}°)`;
 
@@ -825,8 +868,8 @@ export class DashboardUI {
     }
 
     this.renderWindCompass(snap.wind, snap.gust, snap.windDir);
-    this.renderBarometerDial(snap.press, analysis.front.delta3h);
-    this.renderPressureSparkline(analysis.ensemble.surface_pressure, idx);
+    this.renderBarometerDial(snap.pressMsl, analysis.front.delta3h, snap.press);
+    this.renderPressureSparkline(analysis.ensemble.pressure_msl || analysis.ensemble.surface_pressure, idx);
     this.renderOverviewRadarPreview({
       windKmh: snap.wind,
       windDirDeg: snap.windDir,
@@ -834,7 +877,9 @@ export class DashboardUI {
       snowFraction: sim.snowFraction ?? 0,
       cloudPct: snap.cloud,
       cityName: analysis.locationName,
-      tempC: snap.temp
+      tempC: snap.temp,
+      lat: bundle.latitude,
+      lon: bundle.longitude
     });
   }
 
@@ -941,27 +986,98 @@ export class DashboardUI {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle radar grid rings
+      // Vector coastal projection around active city (approx. +-3.8 deg)
       const cx = w / 2;
       const cy = h / 2;
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
-      ctx.lineWidth = 1;
-      [0.25, 0.5, 0.78].forEach((f) => {
-        ctx.beginPath();
-        ctx.arc(cx, cy, Math.min(w, h) * 0.55 * f, 0, Math.PI * 2);
-        ctx.stroke();
-      });
-
-      // Simulated radar echo cloud / rain patches
       const st = this._miniRadarState;
-      if (st.precipMm >= 0.08 || st.cloudPct >= 45) {
-        const echoAlpha = clamp(st.precipMm * 0.16 + st.cloudPct * 0.0025, 0.1, 0.52);
-        const radGrad = ctx.createRadialGradient(cx * 0.85, cy * 0.82, 8, cx * 0.85, cy * 0.82, w * 0.48);
-        radGrad.addColorStop(0, st.snowFraction >= 0.4 ? `rgba(186, 230, 253, ${echoAlpha})` : `rgba(52, 211, 153, ${echoAlpha})`);
-        radGrad.addColorStop(0.55, `rgba(56, 189, 248, ${(echoAlpha * 0.45).toFixed(2)})`);
-        radGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.fillStyle = radGrad;
-        ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#071429';
+      ctx.fillRect(0, 0, w, h);
+
+      const cLat = safeNum(st.lat, 41.0082);
+      const cLon = safeNum(st.lon, 28.9784);
+      const cosLat = Math.max(0.25, Math.cos((cLat * Math.PI) / 180));
+      const degSpanY = 6.2;
+      const pxPerDegLat = h / degSpanY;
+      const pxPerDegLon = pxPerDegLat * cosLat;
+      const projX = (lon) => cx + (lon - cLon) * pxPerDegLon;
+      const projY = (lat) => cy - (lat - cLat) * pxPerDegLat;
+
+      try {
+        const atlas = getMiniRadarAtlas();
+        ctx.save();
+        ctx.beginPath();
+        for (const pts of atlas.landRings) {
+          if (!pts || pts.length < 3) continue;
+          let near = false;
+          for (let k = 0; k < pts.length; k += Math.max(1, Math.floor(pts.length / 18))) {
+            if (Math.abs(pts[k][0] - cLon) < 16 && Math.abs(pts[k][1] - cLat) < 12) {
+              near = true;
+              break;
+            }
+          }
+          if (!near) continue;
+          ctx.moveTo(projX(pts[0][0]), projY(pts[0][1]));
+          for (let k = 1; k < pts.length; k++) ctx.lineTo(projX(pts[k][0]), projY(pts[k][1]));
+          ctx.closePath();
+        }
+        ctx.fillStyle = 'rgba(20, 46, 74, 0.72)';
+        ctx.fill('evenodd');
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.56)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        ctx.beginPath();
+        for (const pts of atlas.borderLines) {
+          if (!pts || pts.length < 2) continue;
+          if (Math.abs(pts[0][0] - cLon) > 14 || Math.abs(pts[0][1] - cLat) > 10) continue;
+          ctx.moveTo(projX(pts[0][0]), projY(pts[0][1]));
+          for (let k = 1; k < pts.length; k++) ctx.lineTo(projX(pts[k][0]), projY(pts[k][1]));
+        }
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
+        ctx.restore();
+      } catch (_) {}
+
+      // Radar range rings & azimuth crosshairs
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.lineWidth = 1;
+      [0.26, 0.52, 0.80].forEach((f, rIdx) => {
+        const rr = Math.min(w, h) * 0.56 * f;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+        ctx.stroke();
+        if (rIdx < 2) {
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+          ctx.font = '600 8px -apple-system, sans-serif';
+          ctx.fillText(rIdx === 0 ? '50km' : '150km', cx + rr - 14, cy - 3);
+        }
+      });
+      ctx.beginPath();
+      ctx.moveTo(cx - 18, cy);
+      ctx.lineTo(cx + 18, cy);
+      ctx.moveTo(cx, cy - 18);
+      ctx.lineTo(cx, cy + 18);
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.24)';
+      ctx.stroke();
+
+      // Multi-cell dBZ radar echoes
+      if (st.precipMm >= 0.05 || st.cloudPct >= 40) {
+        const echoAlpha = clamp(st.precipMm * 0.18 + st.cloudPct * 0.0028, 0.14, 0.62);
+        const cells = [
+          { dx: -0.14, dy: -0.12, scale: 0.45, core: st.snowFraction >= 0.4 ? '186, 230, 253' : '52, 211, 153' },
+          { dx: 0.18, dy: 0.08, scale: 0.34, core: st.precipMm > 1.5 ? '251, 191, 36' : '56, 189, 248' }
+        ];
+        cells.forEach((cell) => {
+          const ex = cx + w * cell.dx;
+          const ey = cy + h * cell.dy;
+          const radGrad = ctx.createRadialGradient(ex, ey, 6, ex, ey, w * cell.scale);
+          radGrad.addColorStop(0, `rgba(${cell.core}, ${echoAlpha.toFixed(2)})`);
+          radGrad.addColorStop(0.55, `rgba(56, 189, 248, ${(echoAlpha * 0.42).toFixed(2)})`);
+          radGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = radGrad;
+          ctx.fillRect(0, 0, w, h);
+        });
       }
 
       // Flowing wind streamlines
@@ -996,6 +1112,12 @@ export class DashboardUI {
       ctx.beginPath();
       ctx.arc(cx, cy, 10, 0, Math.PI * 2);
       ctx.stroke();
+
+      if (st.cityName) {
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+        ctx.font = '700 10px -apple-system, sans-serif';
+        ctx.fillText(st.cityName, cx + 10, cy - 8);
+      }
     };
 
     if (this._miniRadarRaf) cancelAnimationFrame(this._miniRadarRaf);
@@ -1676,6 +1798,9 @@ export class DashboardUI {
             cloudSum: 0,
             rhSum: 0,
             popMax: 0,
+            gustMax: 0,
+            windMax: 0,
+            uvMax: 0,
             capeMax: 0,
             count: 0,
             domPhase: PRECIP_PHASES.NONE
@@ -1688,6 +1813,9 @@ export class DashboardUI {
         d.precipSum += analysis.ensemble.precipitation[i];
         d.rhSum += analysis.ensemble.relative_humidity_2m[i];
         d.popMax = Math.max(d.popMax, safeNum(analysis.ensemble.precipProbPct?.[i], 0));
+        d.gustMax = Math.max(d.gustMax, safeNum(analysis.ensemble.wind_gusts_10m?.[i], 0));
+        d.windMax = Math.max(d.windMax, safeNum(analysis.ensemble.wind_speed_10m?.[i], 0));
+        d.uvMax = Math.max(d.uvMax, safeNum(analysis.ensemble.uv_index?.[i], 0));
         const sim = analysis.simRows[i];
         if (sim) {
           d.snowSum += sim.newSnowCm;
@@ -1711,6 +1839,7 @@ export class DashboardUI {
           const leftPct = ((d.minT - globalMin) / span) * 100;
           const widthPct = clamp(((d.maxT - d.minT) / span) * 100, 12, 100 - leftPct);
           const avgCloud = d.cloudSum / Math.max(1, d.count);
+          const avgRh = Math.round(d.rhSum / Math.max(1, d.count));
           const precipProb = d.popMax > 0
             ? Math.round(d.popMax)
             : d.precipSum >= 0.2
@@ -1721,18 +1850,45 @@ export class DashboardUI {
             : '—';
           const nowDotPct = clamp(((curTemp - globalMin) / span) * 100, leftPct, leftPct + widthPct);
           const nowDotHtml = idx === 0 ? `<span class="dr-now-dot" style="left:${nowDotPct.toFixed(1)}%"></span>` : '';
+          const snowInfo = d.snowSum >= 0.1 ? ` / ${this.fmtDepth(d.snowSum)}` : '';
 
           return `
-            <div class="daily-row">
+            <div class="daily-row" role="button" tabindex="0" aria-expanded="false" data-day-idx="${idx}">
               <span class="dr-day">${label}</span>
               ${getWeatherIconSVG(d.domPhase, avgCloud, false, d.capeMax, 28)}
               <span class="dr-precip">${probLabel}</span>
               <span class="dr-min">${this.fmtTemp(d.minT, false)}°</span>
               <div class="dr-bar-track"><div class="dr-bar-fill" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%"></div>${nowDotHtml}</div>
               <span class="dr-max">${this.fmtTemp(d.maxT, false)}°</span>
+              <span class="dr-chevron" aria-hidden="true">▾</span>
+            </div>
+            <div class="daily-detail-drawer hidden" data-day-detail="${idx}">
+              <div class="daily-detail-tile"><span>Yağış / Kar</span><strong>${this.fmtPrecip(d.precipSum)}${snowInfo}</strong></div>
+              <div class="daily-detail-tile"><span>Maks. Rüzgar</span><strong>${this.fmtSpeed(d.windMax)} (H:${this.fmtSpeed(d.gustMax)})</strong></div>
+              <div class="daily-detail-tile"><span>Ort. Nem &amp; Bulut</span><strong>%${avgRh} • %${Math.round(avgCloud)}</strong></div>
+              <div class="daily-detail-tile"><span>UV Maks.</span><strong>${d.uvMax.toFixed(1)}${d.capeMax >= 250 ? ` • CAPE ${Math.round(d.capeMax)}` : ''}</strong></div>
             </div>`;
         })
         .join('');
+
+      dailyWrap.querySelectorAll('.daily-row').forEach((row) => {
+        const toggleDay = () => {
+          const di = row.dataset.dayIdx;
+          const drawer = dailyWrap.querySelector(`.daily-detail-drawer[data-day-detail="${di}"]`);
+          if (!drawer) return;
+          const opening = drawer.classList.contains('hidden');
+          row.classList.toggle('expanded', opening);
+          row.setAttribute('aria-expanded', opening ? 'true' : 'false');
+          drawer.classList.toggle('hidden', !opening);
+        };
+        row.addEventListener('click', toggleDay);
+        row.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleDay();
+          }
+        });
+      });
     }
   }
 
@@ -1753,14 +1909,42 @@ export class DashboardUI {
     const aqiPos = clamp((eaqi / 110) * 100, 3, 97);
     const aqiWord = eaqi <= 25 ? 'İyi' : eaqi <= 50 ? 'Orta' : eaqi <= 75 ? 'Hassas' : 'Kötü';
 
+    const aqiStatusChip = document.getElementById('aqi-status-chip');
+    if (aqiStatusChip) {
+      aqiStatusChip.textContent = `EAQI ${eaqi} • ${aqiWord}`;
+    }
+
     const lclM = safeNum(analysis.sounding?.lclMeters, 1200);
-    const lclY = clamp(96 - (lclM / 12000) * 86, 12, 92);
-    const makeCloudPuff = (x, y, w, h, pct, fill) => {
-      const op = clamp((pct / 100) * 0.88, 0.06, 0.88);
+    const freezingM = safeNum(analysis.sounding?.freezingLevelM, 1800);
+    const elevM = safeNum(analysis.ensemble?.targetElevation, 0);
+    const lclRelM = Math.max(120, lclM);
+    const freezeRelKm = clamp((freezingM - elevM) / 1000, 0, 11.5);
+    const lclY = clamp(98 - (lclRelM / 12000) * 86, 12, 94);
+    const freezeY = clamp(98 - (freezeRelKm / 12) * 86, 12, 95);
+
+    const makeStratifiedLayer = (yBase, pct, type) => {
       if (pct < 4) return '';
-      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${fill}" opacity="${op.toFixed(2)}" />` +
-        `<ellipse cx="${x + w * 0.28}" cy="${y + 2}" rx="${w * 0.22}" ry="${h * 0.72}" fill="${fill}" opacity="${(op * 0.85).toFixed(2)}" />` +
-        `<ellipse cx="${x + w * 0.68}" cy="${y + 1}" rx="${w * 0.25}" ry="${h * 0.8}" fill="${fill}" opacity="${(op * 0.9).toFixed(2)}" />`;
+      const op = clamp((pct / 100) * 0.85, 0.08, 0.88).toFixed(2);
+      if (type === 'high') {
+        // Fibrous ice-crystal cirrus filaments
+        return `
+          <g opacity="${op}">
+            <path d="M 44 ${yBase} Q 108 ${yBase - 5}, 182 ${yBase + 1} T 278 ${yBase - 3}" fill="none" stroke="#bae6fd" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M 62 ${yBase + 5} Q 144 ${yBase + 1}, 212 ${yBase + 6} T 292 ${yBase + 2}" fill="none" stroke="#e0f2fe" stroke-width="1.5" stroke-linecap="round" opacity="0.72"/>
+          </g>`;
+      }
+      if (type === 'mid') {
+        // Layered altostratus deck with subtle relief
+        return `
+          <g opacity="${op}">
+            <path d="M 44 ${yBase + 5} C 74 ${yBase - 4}, 122 ${yBase - 5}, 158 ${yBase + 1} C 194 ${yBase - 6}, 244 ${yBase - 4}, 288 ${yBase + 5} L 288 ${yBase + 9} L 44 ${yBase + 9} Z" fill="url(#midCloudGrad)"/>
+          </g>`;
+      }
+      // Dense textured low stratocumulus / fog deck
+      return `
+        <g opacity="${op}">
+          <path d="M 42 ${yBase + 6} C 64 ${yBase - 5}, 102 ${yBase - 6}, 128 ${yBase + 2} C 156 ${yBase - 7}, 202 ${yBase - 7}, 230 ${yBase + 1} C 254 ${yBase - 4}, 280 ${yBase - 2}, 292 ${yBase + 6} L 292 ${yBase + 11} L 42 ${yBase + 11} Z" fill="url(#lowCloudGrad)"/>
+        </g>`;
     };
 
     const barRow = (label, valText, pct, color) => `
@@ -1808,22 +1992,37 @@ export class DashboardUI {
         </div>
       </div>
       <div class="cloud-section-box">
-        <svg viewBox="0 0 320 104" width="100%" height="96" aria-label="0-12 km Bulut Kesiti">
-          <line x1="34" y1="14" x2="310" y2="14" stroke="rgba(255,255,255,0.1)" stroke-dasharray="3 3"/>
-          <line x1="34" y1="53" x2="310" y2="53" stroke="rgba(255,255,255,0.1)" stroke-dasharray="3 3"/>
-          <line x1="34" y1="82" x2="310" y2="82" stroke="rgba(255,255,255,0.1)" stroke-dasharray="3 3"/>
-          <line x1="34" y1="96" x2="310" y2="96" stroke="rgba(255,255,255,0.22)"/>
-          <text x="4" y="17" fill="rgba(255,255,255,0.52)" font-size="8.5">12 km</text>
-          <text x="4" y="56" fill="rgba(255,255,255,0.52)" font-size="8.5">6 km</text>
-          <text x="4" y="85" fill="rgba(255,255,255,0.52)" font-size="8.5">2 km</text>
-          <text x="4" y="98" fill="rgba(255,255,255,0.45)" font-size="8.5">0 km</text>
-          ${makeCloudPuff(46, 17, 250, 12, cHigh, '#bae6fd')}
-          ${makeCloudPuff(58, 52, 232, 16, cMid, '#93c5fd')}
-          ${makeCloudPuff(48, 78, 244, 15, cLow, '#cbd5e1')}
-          <g class="expert-only">
-            <line x1="34" y1="${lclY.toFixed(1)}" x2="310" y2="${lclY.toFixed(1)}" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="4 3"/>
-            <text x="274" y="${Math.max(11, lclY - 3).toFixed(1)}" fill="#7dd3fc" font-size="8">LCL ${(lclM / 1000).toFixed(1)}km</text>
-          </g>
+        <svg viewBox="0 0 320 110" width="100%" height="104" aria-label="0-12 km Atmosferik Bulut ve Donma Profili">
+          <defs>
+            <linearGradient id="atmColBg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="rgba(14, 165, 233, 0.14)"/>
+              <stop offset="100%" stop-color="rgba(15, 23, 42, 0.36)"/>
+            </linearGradient>
+            <linearGradient id="midCloudGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#bae6fd" stop-opacity="0.88"/>
+              <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.45"/>
+            </linearGradient>
+            <linearGradient id="lowCloudGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.92"/>
+              <stop offset="100%" stop-color="#64748b" stop-opacity="0.62"/>
+            </linearGradient>
+          </defs>
+          <rect x="34" y="8" width="276" height="90" rx="8" fill="url(#atmColBg)" stroke="rgba(255,255,255,0.08)"/>
+          <line x1="34" y1="16" x2="310" y2="16" stroke="rgba(255,255,255,0.10)" stroke-dasharray="3 3"/>
+          <line x1="34" y1="54" x2="310" y2="54" stroke="rgba(255,255,255,0.10)" stroke-dasharray="3 3"/>
+          <line x1="34" y1="82" x2="310" y2="82" stroke="rgba(255,255,255,0.10)" stroke-dasharray="3 3"/>
+          <line x1="34" y1="98" x2="310" y2="98" stroke="rgba(255,255,255,0.24)"/>
+          <text x="3" y="19" fill="rgba(255,255,255,0.52)" font-size="8.5">12km</text>
+          <text x="3" y="57" fill="rgba(255,255,255,0.52)" font-size="8.5">6km</text>
+          <text x="3" y="85" fill="rgba(255,255,255,0.52)" font-size="8.5">2km</text>
+          <text x="3" y="100" fill="rgba(255,255,255,0.45)" font-size="8.5">0km</text>
+          ${makeStratifiedLayer(22, cHigh, 'high')}
+          ${makeStratifiedLayer(50, cMid, 'mid')}
+          ${makeStratifiedLayer(80, cLow, 'low')}
+          <line x1="34" y1="${freezeY.toFixed(1)}" x2="310" y2="${freezeY.toFixed(1)}" stroke="#fbbf24" stroke-width="1" stroke-dasharray="4 3" opacity="0.85"/>
+          <text x="40" y="${Math.max(15, freezeY - 3).toFixed(1)}" fill="#fde68a" font-size="7.8" font-weight="600">0°C İzotermi (${Math.round(freezingM)}m)</text>
+          <line x1="34" y1="${lclY.toFixed(1)}" x2="310" y2="${lclY.toFixed(1)}" stroke="#38bdf8" stroke-width="1" stroke-dasharray="2 3" opacity="0.85"/>
+          <text x="236" y="${Math.max(15, lclY - 3).toFixed(1)}" fill="#7dd3fc" font-size="7.8" font-weight="600">LCL ${Math.round(lclM)}m</text>
         </svg>
       </div>
       <div>
@@ -1902,7 +2101,7 @@ export class DashboardUI {
 
     const ringEl = document.getElementById('transport-risk-ring');
     if (ringEl) {
-      const circ = 301.59;
+      const circ = 289.03;
       ringEl.style.strokeDashoffset = String(circ * (1 - clamp(s.transportRiskPct, 0, 100) / 100));
       ringEl.style.stroke = s.transportRiskPct >= 70 ? '#fb7185' : s.transportRiskPct >= 40 ? '#fbbf24' : '#34d399';
     }
