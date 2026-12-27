@@ -26,6 +26,10 @@ export class AtmosphereRenderer {
     this.rafId = null;
     this.lastTs = 0;
     this.paused = false;
+    this.reducedMotionMode = 'auto';
+    this.osReducedMotion = typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
     this.inViewport = true;
     this.isScrolling = false;
     this.isMobile = false;
@@ -65,11 +69,16 @@ export class AtmosphereRenderer {
     this._initClouds();
 
     this.particles = [];
-    this._initParticles(190);
+    this._initParticles(210);
+
+    this.splashes = [];
+    this._cardRims = [];
+    this._lastRimScanTs = 0;
 
     this.lightningAlpha = 0;
     this.lightningTimer = 2.5;
     this.boltPoints = [];
+    this.boltBranches = [];
 
     this._resizeHandler = () => this.resize();
     window.addEventListener('resize', this._resizeHandler);
@@ -376,17 +385,77 @@ export class AtmosphereRenderer {
   }
 
   _initParticles(count) {
-    this.particles = Array.from({ length: count }, () => ({
-      x: Math.random(),
-      y: Math.random(),
-      size: 1.2 + Math.random() * 3.0,
-      speedY: 0.5 + Math.random() * 0.7,
-      wobble: Math.random() * Math.PI * 2
-    }));
+    this.particles = Array.from({ length: count }, (_, i) => {
+      const plane = i % 3;
+      const depth = plane === 0 ? 0.52 : plane === 1 ? 0.85 : 1.32;
+      return {
+        x: Math.random(),
+        y: Math.random(),
+        depth,
+        size: (1.1 + Math.random() * 2.6) * (0.7 + depth * 0.35),
+        speedY: (0.55 + Math.random() * 0.65) * depth,
+        wobble: Math.random() * Math.PI * 2
+      };
+    });
+  }
+
+  _refreshCardRims(nowMs) {
+    if (nowMs - this._lastRimScanTs < 320 || typeof document === 'undefined') return;
+    this._lastRimScanTs = nowMs;
+    const cards = document.querySelectorAll('.tab-panel.active .glass-card');
+    const rims = [];
+    const maxH = this.height || window.innerHeight;
+    for (let i = 0; i < cards.length && rims.length < 10; i++) {
+      const r = cards[i].getBoundingClientRect();
+      if (r.width > 60 && r.top > 24 && r.top < maxH - 20) {
+        rims.push({ left: r.left + 12, right: r.right - 12, top: r.top });
+      }
+    }
+    this._cardRims = rims;
   }
 
   setPaused(paused) {
     this.paused = Boolean(paused);
+  }
+
+  isReducedMotion() {
+    if (this.reducedMotionMode === 'on') return true;
+    if (this.reducedMotionMode === 'off') return false;
+    return Boolean(this.osReducedMotion);
+  }
+
+  setReducedMotion(mode) {
+    this.reducedMotionMode = mode === 'on' || mode === 'off' ? mode : 'auto';
+    const active = this.isReducedMotion();
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('reduced-motion', active);
+    }
+    if (active) {
+      this.render(0, performance.now() / 1000);
+    }
+  }
+
+  _syncAtmosphereMoodAttributes() {
+    if (typeof document === 'undefined' || !document.body) return;
+    const { sunAltDeg, sunAzDeg, cloudLow, cloudMid, precipMm, snowFraction, cape, visibilityM } = this.state;
+
+    let timePhase = 'night';
+    if (sunAltDeg >= 10) timePhase = 'day';
+    else if (sunAltDeg >= -6) timePhase = sunAzDeg < 180 ? 'dawn' : 'sunset';
+
+    let weatherMood = 'clear';
+    if (cape >= 400 && precipMm >= 0.2) weatherMood = 'storm';
+    else if (precipMm >= 0.15 && snowFraction >= 0.4) weatherMood = 'snow';
+    else if (precipMm >= 0.15) weatherMood = 'rain';
+    else if (visibilityM < 4500) weatherMood = 'fog';
+    else if (Math.max(cloudLow, cloudMid) >= 65) weatherMood = 'cloudy';
+
+    if (document.body.dataset.timePhase !== timePhase) {
+      document.body.dataset.timePhase = timePhase;
+    }
+    if (document.body.dataset.weatherMood !== weatherMood) {
+      document.body.dataset.weatherMood = weatherMood;
+    }
   }
 
   resize() {
@@ -407,19 +476,23 @@ export class AtmosphereRenderer {
 
   updateState(nextState) {
     Object.assign(this.state, nextState);
+    this._syncAtmosphereMoodAttributes();
   }
 
   start() {
     if (this.rafId || document.hidden || !this.inViewport) return;
+    this._syncAtmosphereMoodAttributes();
     const tick = (ts) => {
       if (document.hidden || !this.inViewport) {
         this.rafId = null;
         return;
       }
-      if (!this.isScrolling && (!this.lastTs || ts - this.lastTs >= this.frameIntervalMs)) {
+      const reduced = this.isReducedMotion();
+      const targetInterval = reduced ? 250 : this.frameIntervalMs;
+      if (!this.isScrolling && (!this.lastTs || ts - this.lastTs >= targetInterval)) {
         const dt = this.lastTs ? Math.min(0.06, (ts - this.lastTs) / 1000) : 0.036;
         this.lastTs = ts;
-        this.render(this.paused ? 0 : dt, ts / 1000);
+        this.render(this.paused || reduced ? 0 : dt, ts / 1000);
       }
       this.rafId = requestAnimationFrame(tick);
     };
@@ -543,17 +616,20 @@ export class AtmosphereRenderer {
         ctx.globalAlpha = sunAlpha;
         const warm = sunAltDeg < 12;
 
-        // Crepuscular sunbeams
-        if (cloudBlock > 0.15 && cloudBlock < 0.8) {
-          for (let r = -2; r <= 2; r++) {
-            const beamGrad = ctx.createLinearGradient(sx, sy, sx + r * 95, h);
-            beamGrad.addColorStop(0, warm ? 'rgba(255, 200, 110, 0.16)' : 'rgba(220, 240, 255, 0.12)');
+        // Volumetric animated crepuscular god rays
+        if (cloudBlock < 0.82) {
+          const rayCount = cloudBlock > 0.12 ? 5 : 3;
+          for (let r = -Math.floor(rayCount / 2); r <= Math.floor(rayCount / 2); r++) {
+            const sweep = Math.sin(timeSec * 0.22 + r * 0.9) * 28;
+            const spread = r * 105 + sweep;
+            const beamGrad = ctx.createLinearGradient(sx, sy, sx + spread, h * 0.88);
+            beamGrad.addColorStop(0, warm ? 'rgba(255, 205, 118, 0.18)' : 'rgba(220, 242, 255, 0.13)');
             beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
             ctx.fillStyle = beamGrad;
             ctx.beginPath();
             ctx.moveTo(sx, sy);
-            ctx.lineTo(sx + r * 95 - 24, h);
-            ctx.lineTo(sx + r * 95 + 24, h);
+            ctx.lineTo(sx + spread - 30, h * 0.9);
+            ctx.lineTo(sx + spread + 30, h * 0.9);
             ctx.closePath();
             ctx.fill();
           }
@@ -661,7 +737,7 @@ export class AtmosphereRenderer {
 
     const isSnow = snowFraction >= 0.38;
     const intensity = clamp(precipMm / 4.5, 0.18, 1.0);
-    const activeCount = Math.floor(this.particles.length * intensity * (this.isMobile ? 0.5 : 1));
+    const activeCount = Math.floor(this.particles.length * intensity * (this.isMobile ? 0.52 : 1));
     const dirSign = windDirDeg > 180 ? 1 : -1;
     const windPx = dirSign * clamp(windKmh * 6.5, 10, 420);
     const cLower = String(crystalType || '').toLowerCase();
@@ -669,20 +745,26 @@ export class AtmosphereRenderer {
     const isColumn = cLower.includes('sütun') || cLower.includes('iğne');
     const isGraupel = cLower.includes('graupel') || cLower.includes('bulgur');
 
+    if (!isSnow && dt > 0 && !this.isMobile) {
+      this._refreshCardRims(timeSec * 1000);
+    }
+
     ctx.save();
     for (let i = 0; i < activeCount; i++) {
       const p = this.particles[i];
+      const depth = p.depth || 1;
+      const prevPy = p.y * h;
       if (isSnow) {
         const speedBoost = isGraupel ? 1.85 : isDendrite ? 0.78 : 1.0;
-        const fallSpeed = (48 + p.speedY * 55 + clamp(windKmh, 0, 80) * 0.9) * speedBoost;
-        const swayAmp = isGraupel ? 6 : isDendrite ? 36 : 24;
+        const fallSpeed = (46 + p.speedY * 54 + clamp(windKmh, 0, 80) * 0.9 * depth) * speedBoost;
+        const swayAmp = (isGraupel ? 6 : isDendrite ? 36 : 24) * depth;
         const sway = windKmh < 24 ? Math.sin(timeSec * 2.1 + p.wobble) * swayAmp : 0;
         p.y += (fallSpeed * dt) / h;
-        p.x += ((windPx * 0.72 + sway) * dt) / w;
+        p.x += ((windPx * 0.72 * depth + sway) * dt) / w;
       } else {
-        const fallSpeed = 460 + p.speedY * 260;
+        const fallSpeed = 420 + p.speedY * 290;
         p.y += (fallSpeed * dt) / h;
-        p.x += ((windPx * 0.45) * dt) / w;
+        p.x += ((windPx * 0.45 * depth) * dt) / w;
       }
 
       if (p.y > 1.02) { p.y = -0.02; p.x = Math.random(); }
@@ -692,10 +774,26 @@ export class AtmosphereRenderer {
       const px = p.x * w;
       const py = p.y * h;
 
+      // Card-top raindrop rebound splash
+      if (!isSnow && dt > 0 && depth > 0.7 && this._cardRims.length > 0 && this.splashes.length < 28 && i % 4 === 0) {
+        for (let ri = 0; ri < this._cardRims.length; ri++) {
+          const rim = this._cardRims[ri];
+          if (px >= rim.left && px <= rim.right && prevPy <= rim.top && py >= rim.top) {
+            this.splashes.push({
+              x: px,
+              y: rim.top,
+              vx: (Math.random() - 0.5) * 48,
+              vy: -(24 + Math.random() * 34),
+              life: 0.28
+            });
+            break;
+          }
+        }
+      }
+
       if (isSnow) {
-        const alpha = (0.58 + intensity * 0.35).toFixed(2);
+        const alpha = clamp((0.46 + intensity * 0.38) * (0.65 + depth * 0.3), 0.25, 0.95).toFixed(2);
         if (isDendrite && windKmh <= 35 && i % 3 === 0) {
-          // 6-pointed Nakaya star dendrite crystal
           const r = p.size * 1.9;
           ctx.strokeStyle = `rgba(240, 249, 255, ${alpha})`;
           ctx.lineWidth = 1;
@@ -709,7 +807,6 @@ export class AtmosphereRenderer {
             ctx.stroke();
           }
         } else if (isColumn && windKmh <= 35) {
-          // Needle / Column crystal
           ctx.strokeStyle = `rgba(232, 244, 255, ${alpha})`;
           ctx.lineWidth = 1.3;
           ctx.beginPath();
@@ -718,7 +815,7 @@ export class AtmosphereRenderer {
           ctx.stroke();
         } else {
           const rad = isGraupel ? p.size * 1.25 : (windKmh > 35 ? p.size * 0.85 : p.size * 1.15);
-          ctx.fillStyle = isGraupel ? `rgba(255, 255, 255, 0.92)` : `rgba(236, 246, 255, ${alpha})`;
+          ctx.fillStyle = isGraupel ? 'rgba(255, 255, 255, 0.92)' : `rgba(236, 246, 255, ${alpha})`;
           ctx.beginPath();
           if (windKmh > 35) {
             ctx.ellipse(px, py, rad * 2.2, rad * 0.75, dirSign * 0.28, 0, Math.PI * 2);
@@ -728,13 +825,34 @@ export class AtmosphereRenderer {
           ctx.fill();
         }
       } else {
-        const slantX = windPx * 0.025;
-        ctx.strokeStyle = `rgba(147, 197, 253, ${(0.38 + intensity * 0.38).toFixed(2)})`;
-        ctx.lineWidth = 1.2;
+        const slantX = windPx * 0.025 * depth;
+        const streakLen = (10 + p.size * 2.8) * depth;
+        const rainAlpha = clamp((0.28 + intensity * 0.36) * (0.6 + depth * 0.35), 0.18, 0.78).toFixed(2);
+        ctx.strokeStyle = `rgba(147, 197, 253, ${rainAlpha})`;
+        ctx.lineWidth = depth > 1 ? 1.45 : 0.95;
         ctx.beginPath();
         ctx.moveTo(px, py);
-        ctx.lineTo(px + slantX, py + 13 + p.size * 2.5);
+        ctx.lineTo(px + slantX, py + streakLen);
         ctx.stroke();
+      }
+    }
+
+    // Update & render card-rim splash droplets
+    if (this.splashes.length > 0) {
+      for (let si = this.splashes.length - 1; si >= 0; si--) {
+        const sp = this.splashes[si];
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.vy += 180 * dt;
+        sp.life -= dt;
+        if (sp.life <= 0) {
+          this.splashes.splice(si, 1);
+          continue;
+        }
+        ctx.fillStyle = `rgba(186, 230, 253, ${clamp(sp.life * 2.6, 0, 0.8).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 1.4, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
     ctx.restore();
@@ -792,40 +910,61 @@ export class AtmosphereRenderer {
     if (cape >= 400 && precipMm > 0.1 && dt > 0) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
-        this.lightningAlpha = 0.85;
+        this.lightningAlpha = 0.9;
         this.lightningTimer = clamp(4.5 - cape / 450, 1.2, 5.5) + Math.random() * 2.5;
         const startX = w * (0.15 + Math.random() * 0.7);
-        const pts = [{ x: startX, y: h * 0.22 }];
+        const pts = [{ x: startX, y: h * 0.12 }];
+        const branches = [];
         let cx = startX;
-        let cy = h * 0.22;
-        while (cy < h * 0.88) {
-          cx += (Math.random() - 0.5) * 46;
-          cy += 18 + Math.random() * 26;
+        let cy = h * 0.12;
+        while (cy < h * 0.84) {
+          cx += (Math.random() - 0.5) * 48;
+          cy += 18 + Math.random() * 28;
           pts.push({ x: cx, y: cy });
+          if (branches.length < 2 && cy > h * 0.28 && Math.random() < 0.45) {
+            const b = [{ x: cx, y: cy }];
+            let bx = cx;
+            let by = cy;
+            for (let k = 0; k < 4; k++) {
+              bx += (Math.random() > 0.5 ? 1 : -1) * (16 + Math.random() * 22);
+              by += 14 + Math.random() * 20;
+              b.push({ x: bx, y: by });
+            }
+            branches.push(b);
+          }
         }
         this.boltPoints = pts;
+        this.boltBranches = branches;
       }
     }
 
     if (this.lightningAlpha > 0.02) {
       ctx.save();
-      ctx.fillStyle = `rgba(210, 232, 255, ${(this.lightningAlpha * 0.28).toFixed(3)})`;
+      ctx.fillStyle = `rgba(210, 232, 255, ${(this.lightningAlpha * 0.30).toFixed(3)})`;
       ctx.fillRect(0, 0, w, h);
 
       if (this.boltPoints.length > 1) {
-        ctx.strokeStyle = `rgba(240, 249, 255, ${this.lightningAlpha.toFixed(2)})`;
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = `rgba(244, 250, 255, ${this.lightningAlpha.toFixed(2)})`;
+        ctx.lineWidth = 2.4;
         ctx.shadowColor = '#60a5fa';
-        ctx.shadowBlur = 14;
+        ctx.shadowBlur = 16;
         ctx.beginPath();
         ctx.moveTo(this.boltPoints[0].x, this.boltPoints[0].y);
         for (let i = 1; i < this.boltPoints.length; i++) {
           ctx.lineTo(this.boltPoints[i].x, this.boltPoints[i].y);
         }
         ctx.stroke();
+
+        ctx.lineWidth = 1.25;
+        this.boltBranches.forEach((b) => {
+          ctx.beginPath();
+          ctx.moveTo(b[0].x, b[0].y);
+          for (let j = 1; j < b.length; j++) ctx.lineTo(b[j].x, b[j].y);
+          ctx.stroke();
+        });
       }
       ctx.restore();
-      if (dt > 0) this.lightningAlpha *= Math.pow(0.06, dt);
+      if (dt > 0) this.lightningAlpha *= Math.pow(0.05, dt);
     }
   }
 

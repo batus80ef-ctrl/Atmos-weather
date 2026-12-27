@@ -12,6 +12,7 @@
 import { clamp, safeDiv, safeNum, MODELS } from '../services/weatherService.js';
 import { PRECIP_PHASES } from '../engine/precipitationSnowPhysics.js';
 import { exportAndShareNativeOrWeb } from '../services/nativeBridge.js';
+import { renderNeonHourlySpline, resizeAllECharts } from '../visuals/EChartsPanel.js';
 
 let _svgSeq = 0;
 let _isScrubbingActive = false;
@@ -53,6 +54,33 @@ if (typeof window !== 'undefined' && !window.__atmosTooltipGlobalBound) {
       hideAllChartTooltips();
     }
   });
+}
+
+export function getHeroWeatherArtHTML(phase, cloudPct, isNight, cape) {
+  let asset = 'sun.webp';
+  let alt = 'Güneşli';
+  if (cape >= 450 && phase !== PRECIP_PHASES.NONE) {
+    asset = 'storm.webp';
+    alt = 'Gök Gürültülü Fırtına';
+  } else if (phase === PRECIP_PHASES.DRY_SNOW || phase === PRECIP_PHASES.WET_SNOW) {
+    asset = 'snow.webp';
+    alt = 'Kar Yağışı';
+  } else if (
+    phase === PRECIP_PHASES.RAIN ||
+    phase === PRECIP_PHASES.SLEET ||
+    phase === PRECIP_PHASES.FREEZING_RAIN
+  ) {
+    asset = 'rain.webp';
+    alt = 'Yağmur';
+  } else if (cloudPct >= 35) {
+    asset = isNight ? 'moon.webp' : 'partly.webp';
+    alt = cloudPct >= 75 ? 'Çok Bulutlu' : 'Parçalı Bulutlu';
+  } else if (isNight) {
+    asset = 'moon.webp';
+    alt = 'Açık Gece';
+  }
+  const fallbackSvg = getWeatherIconSVG(phase, cloudPct, isNight, cape, 84);
+  return `<img class="v3-sculpture-img" src="./assets/weather3d/${asset}" alt="${alt}" loading="eager" decoding="async" onerror="this.style.display='none'; if(this.nextElementSibling)this.nextElementSibling.style.display='block';" /><div class="v3-sculpture-fallback" style="display:none">${fallbackSvg}</div>`;
 }
 
 export function getWeatherIconSVG(phase, cloudPct, isNight, cape, size = 32) {
@@ -256,6 +284,18 @@ export class DashboardUI {
     this.hasPressureSensor = false;
     this.experienceMode = 'standard';
     this.metarObs = null;
+    this.dailySpanDays = 7;
+    this._lastGeminiSig = '';
+    this._lastHourlyStripSig = '';
+    this._lastHeroTempText = '';
+    this._compassAnimState = { windKmh: 12, gustKmh: 18, dirDeg: 220, particles: [] };
+    this._compassRaf = null;
+    this._miniRadarRaf = null;
+    this._miniRadarState = { windKmh: 15, windDirDeg: 220, precipMm: 0, snowFraction: 0, cloudPct: 40, particles: [] };
+  }
+
+  setDailySpanDays(days) {
+    this.dailySpanDays = days === 10 ? 10 : 7;
   }
 
   setExperienceMode(mode) {
@@ -566,28 +606,35 @@ export class DashboardUI {
       : new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 
     if (srcEl) {
+      const fm = bundle.fusionMeta;
       const map = {
-        'live-api': { text: 'Canlı Çoklu-Model API', cls: 'pill-live' },
-        'cached-api': { text: `Önbellek (${cacheTime})`, cls: 'pill-cache' },
-        'metno-backup': { text: `MET Norway Yedek (${cacheTime})`, cls: 'pill-cache' },
-        'offline-cache': { text: `Çevrimdışı Önbellek • Son güncelleme: ${cacheTime}`, cls: 'pill-fallback' },
-        'stale-cache': { text: `Çevrimdışı Önbellek • Son güncelleme: ${cacheTime}`, cls: 'pill-fallback' },
-        'rate-limited-cache': { text: `Çevrimdışı Önbellek • Son güncelleme: ${cacheTime}`, cls: 'pill-fallback' },
-        'physics-fallback': { text: 'Fizik Fallback Motoru', cls: 'pill-fallback' }
+        'live-api': { text: fm?.freshnessBadge || 'Canlı Çoklu-Model API', cls: 'pill-live' },
+        'cached-api': { text: fm?.freshnessBadge || `Önbellek (${cacheTime})`, cls: 'pill-cache' },
+        'metno-backup': { text: fm?.freshnessBadge || `MET Norway Yedek (${cacheTime})`, cls: 'pill-cache' },
+        'offline-cache': { text: fm?.freshnessBadge || `Çevrimdışı Önbellek • ${cacheTime}`, cls: 'pill-fallback' },
+        'stale-cache': { text: fm?.freshnessBadge || `Çevrimdışı Önbellek • ${cacheTime}`, cls: 'pill-fallback' },
+        'rate-limited-cache': { text: fm?.freshnessBadge || `Çevrimdışı Önbellek • ${cacheTime}`, cls: 'pill-fallback' },
+        'physics-fallback': { text: fm?.freshnessBadge || 'Fizik Tahmini (Çevrimdışı)', cls: 'pill-fallback' }
       };
       const cfg = map[bundle.sourceMode] || map['live-api'];
-      srcEl.textContent = cfg.text;
+      srcEl.textContent = fm?.crossValidated && bundle.sourceMode === 'live-api'
+        ? `${cfg.text} • Çapraz Doğrulamalı`
+        : cfg.text;
       srcEl.className = `status-pill ${cfg.cls}`;
     }
 
     if (offlineBanner && offlineText) {
+      const fm = bundle.fusionMeta;
       const isOfflineMode =
         bundle.sourceMode === 'offline-cache' ||
         bundle.sourceMode === 'stale-cache' ||
-        bundle.sourceMode === 'rate-limited-cache';
+        bundle.sourceMode === 'rate-limited-cache' ||
+        bundle.sourceMode === 'physics-fallback';
       offlineBanner.classList.toggle('hidden', !isOfflineMode);
       if (isOfflineMode) {
-        offlineText.textContent = `📡 Çevrimdışı Önbellek • Son güncelleme: ${cacheTime}`;
+        offlineText.textContent = bundle.sourceMode === 'physics-fallback'
+          ? '📡 Çevrimdışı Mod • Deterministik Fizik Tahmini Aktif'
+          : `📡 Çevrimdışı Önbellek • ${fm?.ageLabel || cacheTime} (${cacheTime})`;
       }
     }
 
@@ -624,10 +671,30 @@ export class DashboardUI {
 
     const iconSlot = document.getElementById('hero-weather-icon');
     if (iconSlot) {
-      iconSlot.innerHTML = getWeatherIconSVG(sim.phase, snap.cloud, snap.swRad < 15, snap.cape, 58);
+      iconSlot.innerHTML = getHeroWeatherArtHTML(sim.phase, snap.cloud, snap.swRad < 15, snap.cape);
     }
 
-    document.getElementById('hero-temp').textContent = `${this.fmtTemp(snap.temp, false)}°`;
+    // Dynamic Weather-Reactive UI Atmospheric Mood
+    let mood = 'clear-day';
+    const sunAlt = Number(analysis.celestial?.sunAltDeg ?? 15);
+    if (snap.cape >= 450 && sim.phase !== PRECIP_PHASES.NONE) mood = 'storm';
+    else if (sim.phase === PRECIP_PHASES.DRY_SNOW || sim.phase === PRECIP_PHASES.WET_SNOW) mood = 'snow';
+    else if (sim.phase !== PRECIP_PHASES.NONE) mood = 'rain';
+    else if (sunAlt < -4) mood = 'clear-night';
+    else if (sunAlt <= 10) mood = 'golden-hour';
+    if (document.body) document.body.dataset.atmosMood = mood;
+
+    const heroTempEl = document.getElementById('hero-temp');
+    const nextTempStr = `${this.fmtTemp(snap.temp, false)}°`;
+    if (heroTempEl) {
+      if (this._lastHeroTempText && this._lastHeroTempText !== nextTempStr) {
+        heroTempEl.classList.remove('odometer-pop');
+        void heroTempEl.offsetWidth;
+        heroTempEl.classList.add('odometer-pop');
+      }
+      this._lastHeroTempText = nextTempStr;
+      heroTempEl.textContent = nextTempStr;
+    }
     document.getElementById('hero-phase-badge').textContent = sim.phase === PRECIP_PHASES.NONE
       ? (snap.cloud >= 75 ? 'Çok Bulutlu' : snap.cloud >= 30 ? 'Parçalı Bulutlu' : 'Açık Gökyüzü')
       : sim.phase;
@@ -659,21 +726,37 @@ export class DashboardUI {
     const pm25 = bundle.airQuality?.pm2_5?.[aqIdx] ?? 10;
 
     const sensorBadge = document.getElementById('baro-sensor-badge');
-    document.getElementById('kpi-pressure-sub').textContent = `${analysis.front.delta3h >= 0 ? '+' : ''}${analysis.front.delta3h} hPa/3s`;
+    const trendTxt = `${analysis.front.delta3h >= 0 ? '+' : ''}${analysis.front.delta3h} hPa/3s`;
+    document.getElementById('kpi-pressure-sub').textContent = trendTxt;
+    const baroTrendBadge = document.getElementById('baro-trend-badge');
+    if (baroTrendBadge) baroTrendBadge.textContent = trendTxt;
+    const baroDialReadout = document.getElementById('baro-dial-readout');
+    const baroSensorInline = document.getElementById('baro-sensor-inline');
+
     if (this.hasPressureSensor && this.sensorPressureHpa !== null) {
       const diffP = this.sensorPressureHpa - snap.press;
       document.getElementById('kpi-pressure').textContent = `Sensör: ${this.sensorPressureHpa.toFixed(1)} hPa`;
+      if (baroDialReadout) baroDialReadout.textContent = `${this.sensorPressureHpa.toFixed(1)} hPa`;
+      if (baroSensorInline) baroSensorInline.textContent = `Sensör Farkı: ${diffP >= 0 ? '+' : ''}${diffP.toFixed(1)} hPa`;
       if (sensorBadge) {
         sensorBadge.textContent = `Fark: ${diffP >= 0 ? '+' : ''}${diffP.toFixed(1)} hPa`;
         sensorBadge.classList.remove('hidden');
       }
     } else {
       document.getElementById('kpi-pressure').textContent = `${snap.press.toFixed(1)} hPa`;
+      if (baroDialReadout) baroDialReadout.textContent = `${snap.press.toFixed(1)} hPa`;
+      if (baroSensorInline) baroSensorInline.textContent = 'Model Basıncı (MSL)';
       if (sensorBadge) {
         sensorBadge.classList.add('hidden');
       }
     }
-    document.getElementById('kpi-wind').textContent = `${this.fmtSpeed(snap.wind)} (${Math.round(snap.windDir)}°)`;
+    const windText = `${this.fmtSpeed(snap.wind)} (${Math.round(snap.windDir)}°)`;
+    document.getElementById('kpi-wind').textContent = windText;
+    const windDialReadout = document.getElementById('wind-dial-readout');
+    if (windDialReadout) windDialReadout.textContent = windText;
+    const windDialSub = document.getElementById('wind-dial-sub');
+    if (windDialSub) windDialSub.textContent = `Hamle: ${this.fmtSpeed(snap.gust)}`;
+
     document.getElementById('kpi-wind-sub').textContent = this.experienceMode === 'expert'
       ? `Hamle: ${this.fmtSpeed(snap.gust)} • 850hPa ${this.fmtSpeed(analysis.ensemble.wind_speed_850hPa[idx])}`
       : `Hamle: ${this.fmtSpeed(snap.gust)}`;
@@ -682,8 +765,263 @@ export class DashboardUI {
     document.getElementById('kpi-aq').textContent = `EAQI ${Math.round(eaqi)} • PM2.5 ${pm25}`;
     document.getElementById('kpi-aq-sub').textContent = `CAPE: ${Math.round(snap.cape)} J/kg • Görüş: ${snap.visKm} km`;
 
+    // Editorial Zero-Box Telemetry Strip readouts
+    const uvVal = safeNum(analysis.ensemble.uv_index?.[idx], 0).toFixed(1);
+    const edWind = document.getElementById('ed-wind');
+    const edHumidity = document.getElementById('ed-humidity');
+    const edPressure = document.getElementById('ed-pressure');
+    const edUv = document.getElementById('ed-uv');
+    const edFeels = document.getElementById('ed-feels');
+    if (edWind) edWind.textContent = `${this.fmtSpeed(snap.wind)} • ${Math.round(snap.windDir)}°`;
+    if (edHumidity) edHumidity.textContent = `%${Math.round(snap.rh)} • ${this.fmtTemp(snap.dew, false)}°`;
+    if (edPressure) edPressure.textContent = `${snap.press.toFixed(0)} hPa`;
+    if (edUv) edUv.textContent = `${uvVal} • EAQI ${Math.round(eaqi)}`;
+    if (edFeels) edFeels.textContent = `${this.fmtTemp(snap.apparent, false)}° (Tw ${this.fmtTemp(sim.wetBulbC, false)}°)`;
+
+    // Desktop Ambient Glance Cards (#ed-glance-next-hours & #ed-glance-sky)
+    const glanceHours = document.getElementById('ed-glance-next-hours');
+    if (glanceHours && Array.isArray(analysis.ensemble?.times)) {
+      const slots = [1, 2, 3, 4]
+        .map((step) => idx + step)
+        .filter((i) => i < analysis.ensemble.times.length)
+        .map((i) => {
+          const tStr = String(analysis.ensemble.times[i] || '').slice(11, 16) || '--:--';
+          const tempH = this.fmtTemp(analysis.ensemble.temperature_2m?.[i] ?? snap.temp, false);
+          const popH = Math.round(safeNum(analysis.ensemble.precipProbPct?.[i], 0));
+          const cH = safeNum(analysis.ensemble.cloud_cover?.[i], 30);
+          const radH = safeNum(analysis.ensemble.shortwave_radiation?.[i], 0);
+          const capeH = safeNum(analysis.ensemble.cape?.[i], 0);
+          const simH = analysis.simRows?.[i];
+          const svg = getWeatherIconSVG(simH?.phase || PRECIP_PHASES.NONE, cH, radH < 15, capeH, 24);
+          return `<button type="button" class="ed-glance-hour-pill" data-sheet-jump="1">
+            <span class="ed-glance-hr-time">${tStr}</span>
+            <span aria-hidden="true">${svg}</span>
+            <strong class="ed-glance-hr-temp">${tempH}°</strong>
+            <span class="ed-glance-hr-pop">%${popH}</span>
+          </button>`;
+        });
+      if (slots.length) {
+        glanceHours.innerHTML = slots.join('');
+        glanceHours.querySelectorAll('.ed-glance-hour-pill').forEach((pill) => {
+          pill.addEventListener('click', () => {
+            document.getElementById('forecast-sheet-toggle')?.click();
+          });
+        });
+      }
+    }
+
+    const glanceSky = document.getElementById('ed-glance-sky');
+    const glanceBadge = document.getElementById('ed-glance-sky-badge');
+    if (glanceBadge) glanceBadge.textContent = `Uzlaşı %${snap.agree}`;
+    if (glanceSky) {
+      const sunriseStr = analysis.celestial?.sunrise || analysis.celestial?.sunriseStr || '--:--';
+      const sunsetStr = analysis.celestial?.sunset || analysis.celestial?.sunsetStr || '--:--';
+      glanceSky.innerHTML = `
+        <div class="ed-glance-stat"><span>Bulut Tavanı</span><strong>%${Math.round(snap.cloud)} örtü</strong></div>
+        <div class="ed-glance-stat"><span>Görüş Mesafesi</span><strong>${snap.visKm} km</strong></div>
+        <div class="ed-glance-stat"><span>Gündüz / Batış</span><strong>${sunriseStr} • ${sunsetStr}</strong></div>
+        <div class="ed-glance-stat"><span>Bulut Tabanı (LCL)</span><strong>${this.fmtElev(analysis.sector?.aviation?.lclMeters || 600)}</strong></div>
+      `;
+    }
+
     this.renderWindCompass(snap.wind, snap.gust, snap.windDir);
     this.renderBarometerDial(snap.press, analysis.front.delta3h);
+    this.renderPressureSparkline(analysis.ensemble.surface_pressure, idx);
+    this.renderOverviewRadarPreview({
+      windKmh: snap.wind,
+      windDirDeg: snap.windDir,
+      precipMm: analysis.ensemble.precipitation[idx],
+      snowFraction: sim.snowFraction ?? 0,
+      cloudPct: snap.cloud,
+      cityName: analysis.locationName,
+      tempC: snap.temp
+    });
+  }
+
+  renderPressureSparkline(pressures, idx) {
+    const canvas = document.getElementById('pressure-sparkline-canvas');
+    if (!canvas || !Array.isArray(pressures)) return;
+    const rect = canvas.parentElement?.getBoundingClientRect();
+    const w = Math.max(120, Math.floor(rect?.width || 160));
+    const h = 44;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const start = Math.max(0, idx - 6);
+    const pts = [];
+    for (let i = start; i <= idx && i < pressures.length; i++) {
+      pts.push(safeNum(pressures[i], 1013));
+    }
+    if (pts.length < 2) return;
+
+    const minP = Math.min(...pts) - 0.8;
+    const maxP = Math.max(...pts) + 0.8;
+    const padX = 6;
+    const padY = 6;
+    const plotW = w - padX * 2;
+    const plotH = h - padY * 2;
+    const xOf = (i) => padX + (i / (pts.length - 1)) * plotW;
+    const yOf = (p) => padY + plotH - ((p - minP) / Math.max(0.5, maxP - minP)) * plotH;
+
+    const delta = pts[pts.length - 1] - pts[0];
+    const lineCol = delta <= -1.2 ? '#fb7185' : delta >= 1.0 ? '#34d399' : '#38bdf8';
+
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(xOf(i), yOf(p));
+      else ctx.lineTo(xOf(i), yOf(p));
+    });
+    ctx.strokeStyle = lineCol;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.lineTo(xOf(pts.length - 1), h - 2);
+    ctx.lineTo(xOf(0), h - 2);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, delta <= -1.2 ? 'rgba(251, 113, 133, 0.28)' : 'rgba(56, 189, 248, 0.26)');
+    g.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    const lx = xOf(pts.length - 1);
+    const ly = yOf(pts[pts.length - 1]);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.52)';
+    ctx.font = '600 9px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('6s Basınç Trendi', 4, 10);
+  }
+
+  renderOverviewRadarPreview(info) {
+    Object.assign(this._miniRadarState, info);
+    const statusEl = document.getElementById('radar-mini-status');
+    const metaEl = document.getElementById('radar-mini-meta');
+    if (statusEl) {
+      statusEl.textContent = info.precipMm >= 0.15
+        ? (info.snowFraction >= 0.4 ? '❄️ Aktif Kar Ekosu' : '🌧️ Aktif Yağış Radarı')
+        : info.cloudPct >= 65
+        ? '☁️ Bulut & Rüzgar Akışı'
+        : '💨 Rüzgar Akışı';
+    }
+    if (metaEl) {
+      metaEl.textContent = `${info.cityName || ''} • ${this.fmtSpeed(info.windKmh)} • ${this.fmtPrecip(info.precipMm)}`;
+    }
+
+    const canvas = document.getElementById('overview-radar-preview');
+    if (!canvas) return;
+    if (!this._miniRadarState.particles.length) {
+      this._miniRadarState.particles = Array.from({ length: 42 }, () => ({
+        x: Math.random(),
+        y: Math.random(),
+        life: Math.random()
+      }));
+    }
+
+    const drawFrame = (dt) => {
+      const rect = canvas.parentElement?.getBoundingClientRect();
+      if (!rect || rect.width < 40) return;
+      const w = Math.floor(rect.width);
+      const h = Math.max(200, Math.floor(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle radar grid rings
+      const cx = w / 2;
+      const cy = h / 2;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.lineWidth = 1;
+      [0.25, 0.5, 0.78].forEach((f) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.min(w, h) * 0.55 * f, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+
+      // Simulated radar echo cloud / rain patches
+      const st = this._miniRadarState;
+      if (st.precipMm >= 0.08 || st.cloudPct >= 45) {
+        const echoAlpha = clamp(st.precipMm * 0.16 + st.cloudPct * 0.0025, 0.1, 0.52);
+        const radGrad = ctx.createRadialGradient(cx * 0.85, cy * 0.82, 8, cx * 0.85, cy * 0.82, w * 0.48);
+        radGrad.addColorStop(0, st.snowFraction >= 0.4 ? `rgba(186, 230, 253, ${echoAlpha})` : `rgba(52, 211, 153, ${echoAlpha})`);
+        radGrad.addColorStop(0.55, `rgba(56, 189, 248, ${(echoAlpha * 0.45).toFixed(2)})`);
+        radGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = radGrad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Flowing wind streamlines
+      const rad = ((safeNum(st.windDirDeg, 220) + 180) * Math.PI) / 180;
+      const speedPx = clamp(safeNum(st.windKmh, 15) * 2.2, 18, 95);
+      const vx = Math.sin(rad) * speedPx;
+      const vy = -Math.cos(rad) * speedPx;
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+      ctx.lineWidth = 1.5;
+      st.particles.forEach((p) => {
+        p.x += (vx * dt) / w;
+        p.y += (vy * dt) / h;
+        if (p.x > 1.05 || p.x < -0.05 || p.y > 1.05 || p.y < -0.05) {
+          p.x = Math.random();
+          p.y = Math.random();
+        }
+        const px = p.x * w;
+        const py = p.y * h;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - vx * 0.14, py - vy * 0.14);
+        ctx.stroke();
+      });
+
+      // Center station beacon
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+      ctx.stroke();
+    };
+
+    if (this._miniRadarRaf) cancelAnimationFrame(this._miniRadarRaf);
+    let lastTs = 0;
+    const step = (ts) => {
+      const reduced = document.body?.classList.contains('reduced-motion');
+      const overviewActive = document.getElementById('tab-overview')?.classList.contains('active');
+      if (!overviewActive) {
+        this._miniRadarRaf = null;
+        return;
+      }
+      if (!lastTs || ts - lastTs >= 45) {
+        const dt = lastTs ? Math.min(0.06, (ts - lastTs) / 1000) : 0.03;
+        lastTs = ts;
+        drawFrame(reduced ? 0 : dt);
+        if (reduced) {
+          this._miniRadarRaf = null;
+          return;
+        }
+      }
+      this._miniRadarRaf = requestAnimationFrame(step);
+    };
+    drawFrame(0);
+    if (!document.body?.classList.contains('reduced-motion')) {
+      this._miniRadarRaf = requestAnimationFrame(step);
+    }
   }
 
   renderWindCompass(windKmh, gustKmh, dirDeg) {
@@ -782,6 +1120,30 @@ export class DashboardUI {
     ctx.fillStyle = '#7dd3fc';
     ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillText(`H:${Math.round(this.unitSystem === 'imperial' ? gustKmh * 0.621371 : gustKmh)}`, cx, cy + 20);
+
+    // Subtle live directional wind particle streaks around dial rim
+    const flowRad = ((safeNum(dirDeg, 0) + 180 - 90) * Math.PI) / 180;
+    const fx = Math.cos(flowRad);
+    const fy = Math.sin(flowRad);
+    const tNow = performance.now() / 1000;
+    const reduced = document.body?.classList.contains('reduced-motion');
+    const streakSpeed = reduced ? 0 : clamp(windKmh / 14, 0.5, 2.8);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 6, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.32)';
+    ctx.lineWidth = 1.25;
+    for (let k = 0; k < 6; k++) {
+      const phase = ((tNow * streakSpeed + k * 0.27) % 1) * 2 - 1;
+      const px = cx + fx * phase * 48 + (-fy) * ((k - 2.5) * 14);
+      const py = cy + fy * phase * 48 + fx * ((k - 2.5) * 14);
+      ctx.beginPath();
+      ctx.moveTo(px - fx * 6, py - fy * 6);
+      ctx.lineTo(px + fx * 6, py + fy * 6);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   renderBarometerDial(pressureHpa, delta3h) {
@@ -980,11 +1342,54 @@ export class DashboardUI {
     }
   }
 
-  renderHourlyScrubCanvas(analysis, activeOffset = 0, onSelectOffset = null) {
+  renderGeminiHeroSummary(geminiSummary) {
+    if (!geminiSummary) return;
+    const esc = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const sig = `${geminiSummary.source}|${geminiSummary.oneLiner}|${geminiSummary.confidencePct}|${geminiSummary.actions?.clothing}|${geminiSummary.actions?.outdoorWalk}|${geminiSummary.actions?.precipAlert}`;
+    if (this._lastGeminiSig === sig) return;
+    this._lastGeminiSig = sig;
+
+    const confEl = document.getElementById('gemini-confidence-pill');
+    const lineEl = document.getElementById('gemini-one-liner');
+    const pillsEl = document.getElementById('gemini-action-pills');
+
+    if (confEl) {
+      const srcTag = geminiSummary.source === 'gemini-live-api' ? 'Gemini API' : 'Füzyon AI';
+      confEl.textContent = `${srcTag} • ${geminiSummary.confidenceBadge}`;
+    }
+    if (lineEl) {
+      lineEl.textContent = geminiSummary.oneLiner;
+    }
+    if (pillsEl && geminiSummary.actions) {
+      const items = [
+        { icon: '🧥', label: 'Giyim', text: geminiSummary.actions.clothing },
+        { icon: '🥾', label: 'Dış Mekan', text: geminiSummary.actions.outdoorWalk },
+        { icon: '☔', label: 'Uyarı', text: geminiSummary.actions.precipAlert }
+      ];
+      pillsEl.innerHTML = items
+        .map(
+          (it) => `
+        <div class="gemini-action-chip">
+          <span class="gac-title">${it.icon} ${esc(it.label)}</span>
+          <span class="gac-text">${esc(it.text)}</span>
+        </div>`
+        )
+        .join('');
+    }
+  }
+
+  renderHourlyScrubCanvas(analysis, activeOffset = 0, onSelectOffset = null, onHoverOffset = null) {
+    const echartsHost = document.getElementById('hourly-echarts-host');
     const canvas = document.getElementById('hourly-scrub-canvas');
     const hud = document.getElementById('hourly-scrub-hud');
-    if (!canvas) return;
-    const rect = canvas.parentElement.getBoundingClientRect();
+    if (!canvas && !echartsHost) return;
+    const hostParent = (echartsHost || canvas).parentElement;
+    const rect = hostParent.getBoundingClientRect();
     if (rect.width < 20) return;
 
     const hours = [];
@@ -996,20 +1401,77 @@ export class DashboardUI {
         off,
         time: analysis.ensemble.times[idx],
         temp: analysis.ensemble.temperature_2m[idx],
+        apparent: safeNum(analysis.ensemble.apparent_temperature?.[idx], analysis.ensemble.temperature_2m[idx]),
         precip: analysis.ensemble.precipitation[idx],
+        pop: clamp(safeNum(analysis.ensemble.precipProbPct?.[idx], 0), 0, 100),
         wind: analysis.ensemble.wind_speed_10m[idx],
+        rh: Math.round(safeNum(analysis.ensemble.relative_humidity_2m?.[idx], 60)),
+        uv: Number(safeNum(analysis.ensemble.uv_index?.[idx], 0).toFixed(1)),
         phase: sim.phase || PRECIP_PHASES.NONE,
         newSnowCm: sim.newSnowCm || 0
       });
     }
     if (hours.length < 2) return;
 
-    this._scrubState = { hours, activeIdx: clamp(activeOffset, 0, hours.length - 1), onSelectOffset };
+    this._scrubState = { hours, activeIdx: clamp(activeOffset, 0, hours.length - 1), onSelectOffset, onHoverOffset };
+
+    if (echartsHost) {
+      echartsHost.classList.remove('hidden');
+      const ok = renderNeonHourlySpline(echartsHost, hours, {
+        unit: this.unit,
+        activeIdx: clamp(activeOffset, 0, hours.length - 1),
+        onHoverIdx: (idx) => {
+          const hr = hours[idx];
+          if (hr && hud) {
+            hud.textContent = `${hr.time.slice(11, 16)} • ${this.fmtTemp(hr.temp, 1)} (Hiss. ${this.fmtTemp(hr.apparent, 1)}) • Yağış %${hr.pop} • Rüzgar ${this.fmtSpeed(hr.wind)} • UV ${hr.uv}`;
+          }
+          onHoverOffset?.(hr?.off ?? activeOffset);
+        },
+        onClickIdx: (idx) => onSelectOffset?.(hours[idx]?.off ?? 0)
+      });
+      if (ok) {
+        if (canvas) canvas.classList.add('hidden');
+        resizeAllECharts();
+        return;
+      }
+      echartsHost.classList.add('hidden');
+    }
+    if (canvas) canvas.classList.remove('hidden');
+
+    const tempToHex = (t) => {
+      if (t <= 2) return '#38bdf8';
+      if (t <= 10) return '#34d399';
+      if (t <= 19) return '#fbbf24';
+      return '#f97316';
+    };
+
+    const tempToRgba = (t, alpha) => {
+      if (t <= 2) return `rgba(56, 189, 248, ${alpha})`;
+      if (t <= 10) return `rgba(52, 211, 153, ${alpha})`;
+      if (t <= 19) return `rgba(251, 191, 36, ${alpha})`;
+      return `rgba(249, 115, 22, ${alpha})`;
+    };
+
+    const drawSmoothSpline = (ctx, pts) => {
+      if (pts.length < 2) return;
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[Math.max(0, i - 1)];
+        const p1 = pts[i];
+        const p2 = pts[i + 1];
+        const p3 = pts[Math.min(pts.length - 1, i + 2)];
+        const cp1x = p1.x + (p2.x - p0.x) / 6;
+        const cp1y = p1.y + (p2.y - p0.y) / 6;
+        const cp2x = p2.x - (p3.x - p1.x) / 6;
+        const cp2y = p2.y - (p3.y - p1.y) / 6;
+        ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
+      }
+    };
 
     const drawScrub = (scrubIdx) => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.max(240, rect.width - 2);
-      const h = 98;
+      const h = 118;
       canvas.width = w * dpr;
       canvas.height = h * dpr;
       canvas.style.width = `${w}px`;
@@ -1018,65 +1480,94 @@ export class DashboardUI {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      const pad = { l: 12, r: 12, t: 14, b: 20 };
+      const pad = { l: 14, r: 14, t: 18, b: 22 };
       const plotW = w - pad.l - pad.r;
       const plotH = h - pad.t - pad.b;
 
       const minT = Math.min(...hours.map((x) => x.temp)) - 1.5;
       const maxT = Math.max(...hours.map((x) => x.temp)) + 1.5;
-      const maxP = Math.max(2, ...hours.map((x) => x.precip));
       const xOf = (i) => pad.l + (i / (hours.length - 1)) * plotW;
       const yOfT = (t) => pad.t + plotH - ((t - minT) / Math.max(1, maxT - minT)) * plotH;
+      const yOfPop = (p) => pad.t + plotH - (clamp(p, 0, 100) / 100) * (plotH * 0.70);
 
-      // Precip bars at bottom
-      const bw = Math.max(4, plotW / hours.length - 3);
-      hours.forEach((hr, i) => {
-        if (hr.precip >= 0.05) {
-          const ph = (hr.precip / maxP) * (plotH * 0.48);
-          ctx.fillStyle = hr.newSnowCm >= 0.1 ? 'rgba(186, 230, 253, 0.35)' : 'rgba(56, 189, 248, 0.35)';
-          ctx.fillRect(xOf(i) - bw / 2, pad.t + plotH - ph, bw, ph);
-        }
-      });
-
-      // Temp curve + glow fill
+      // Precipitation probability smooth spline + translucent fill
+      const popPts = hours.map((hr, i) => ({ x: xOf(i), y: yOfPop(hr.pop) }));
+      ctx.save();
       ctx.beginPath();
+      drawSmoothSpline(ctx, popPts);
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineTo(xOf(hours.length - 1), pad.t + plotH);
+      ctx.lineTo(xOf(0), pad.t + plotH);
+      ctx.closePath();
+      const popGrad = ctx.createLinearGradient(0, pad.t, 0, pad.t + plotH);
+      popGrad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+      popGrad.addColorStop(1, 'rgba(56, 189, 248, 0.02)');
+      ctx.fillStyle = popGrad;
+      ctx.fill();
+      ctx.restore();
+
+      // Temperature smooth spline with thermal horizontal color gradient (blue -> emerald -> yellow -> orange)
+      const strokeGrad = ctx.createLinearGradient(pad.l, 0, pad.l + plotW, 0);
+      const fillHorizGrad = ctx.createLinearGradient(pad.l, 0, pad.l + plotW, 0);
       hours.forEach((hr, i) => {
-        if (i === 0) ctx.moveTo(xOf(i), yOfT(hr.temp));
-        else ctx.lineTo(xOf(i), yOfT(hr.temp));
+        const stop = i / (hours.length - 1);
+        strokeGrad.addColorStop(stop, tempToHex(hr.temp));
+        fillHorizGrad.addColorStop(stop, tempToRgba(hr.temp, 0.30));
       });
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2.4;
+
+      const tempPts = hours.map((hr, i) => ({ x: xOf(i), y: yOfT(hr.temp) }));
+      ctx.beginPath();
+      drawSmoothSpline(ctx, tempPts);
+      ctx.strokeStyle = strokeGrad;
+      ctx.lineWidth = 2.8;
       ctx.stroke();
 
       ctx.lineTo(xOf(hours.length - 1), pad.t + plotH);
       ctx.lineTo(xOf(0), pad.t + plotH);
       ctx.closePath();
-      const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + plotH);
-      grad.addColorStop(0, 'rgba(250, 204, 21, 0.25)');
-      grad.addColorStop(1, 'rgba(250, 204, 21, 0.01)');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = fillHorizGrad;
       ctx.fill();
 
-      // Vertical scrubbing line + active dot
+      // Fade bottom smoothly into card glass
+      const fadeV = ctx.createLinearGradient(0, pad.t + plotH * 0.45, 0, pad.t + plotH);
+      fadeV.addColorStop(0, 'rgba(11, 18, 34, 0)');
+      fadeV.addColorStop(1, 'rgba(11, 18, 34, 0.55)');
+      ctx.fillStyle = fadeV;
+      ctx.fillRect(pad.l, pad.t, plotW, plotH);
+
+      // Vertical scrubbing crosshair + active nodes
       const sx = xOf(scrubIdx);
       const sy = yOfT(hours[scrubIdx].temp);
+      const sp = yOfPop(hours[scrubIdx].pop);
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(sx, 4);
       ctx.lineTo(sx, pad.t + plotH);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#ffffff';
+
+      ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.arc(sx, sp, 3.8, 0, Math.PI * 2);
       ctx.fill();
+
+      ctx.fillStyle = tempToHex(hours[scrubIdx].temp);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
 
-      // Hour ticks
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillStyle = 'rgba(255,255,255,0.58)';
       ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, sans-serif';
       hours.forEach((hr, i) => {
         if (i % 4 === 0 || i === hours.length - 1) {
@@ -1087,7 +1578,7 @@ export class DashboardUI {
       const cur = hours[scrubIdx];
       if (hud && cur) {
         const lbl = cur.off === 0 ? 'Şimdi' : cur.time.slice(11, 16);
-        hud.textContent = `${lbl} • ${this.fmtTemp(cur.temp)} • ${cur.phase} (${this.fmtPrecip(cur.precip)}) • 💨 ${this.fmtSpeed(cur.wind)}`;
+        hud.textContent = `${lbl} • ${this.fmtTemp(cur.temp)} • Yağış %${Math.round(cur.pop)} • 💨 ${this.fmtSpeed(cur.wind)} • Nem %${cur.rh} • UV ${cur.uv}`;
       }
     };
 
@@ -1103,6 +1594,9 @@ export class DashboardUI {
         const idx = clamp(Math.round(rel * (st.hours.length - 1)), 0, st.hours.length - 1);
         st.activeIdx = idx;
         drawScrub(idx);
+        if (st.onHoverOffset) {
+          st.onHoverOffset(st.hours[idx].off);
+        }
         if (commit && st.onSelectOffset) {
           st.onSelectOffset(st.hours[idx].off);
         }
@@ -1110,6 +1604,10 @@ export class DashboardUI {
 
       canvas.addEventListener('mousemove', (e) => handlePointer(e.clientX, false));
       canvas.addEventListener('click', (e) => handlePointer(e.clientX, true));
+      canvas.addEventListener('mouseleave', () => {
+        const st = this._scrubState;
+        if (st?.onHoverOffset) st.onHoverOffset(activeOffset);
+      });
       canvas.addEventListener('touchstart', (e) => {
         if (e.touches[0]) handlePointer(e.touches[0].clientX, false);
       }, { passive: true });
@@ -1125,9 +1623,9 @@ export class DashboardUI {
     }
   }
 
-  renderHourlyAndDailyStrips(analysis, activeOffset = 0, onSelectOffset = null) {
+  renderHourlyAndDailyStrips(analysis, activeOffset = 0, onSelectOffset = null, onHoverOffset = null) {
     this.renderNowcast60m(analysis, activeOffset);
-    this.renderHourlyScrubCanvas(analysis, activeOffset, onSelectOffset);
+    this.renderHourlyScrubCanvas(analysis, activeOffset, onSelectOffset, onHoverOffset);
 
     const hourlyWrap = document.getElementById('hourly-strip-wrap');
     if (hourlyWrap) {
@@ -1200,7 +1698,7 @@ export class DashboardUI {
         d.count++;
       }
 
-      const dayList = Array.from(days.values()).slice(0, 10);
+      const dayList = Array.from(days.values()).slice(0, this.dailySpanDays || 7);
       const globalMin = Math.min(...dayList.map((d) => d.minT));
       const globalMax = Math.max(...dayList.map((d) => d.maxT));
       const span = Math.max(1, globalMax - globalMin);
@@ -1271,10 +1769,37 @@ export class DashboardUI {
         <div class="gauge-track"><div class="gauge-fill" style="width:${clamp(pct, 2, 100)}%;background:${color}"></div></div>
       </div>`;
 
+    const uvVal = Number(safeNum(analysis.ensemble.uv_index?.[idx], 1).toFixed(1));
+    const uvPos = clamp((uvVal / 11) * 100, 3, 97);
+    const uvWord = uvVal >= 8 ? 'Çok Yüksek' : uvVal >= 6 ? 'Yüksek' : uvVal >= 3 ? 'Orta' : 'Düşük';
+
+    const makeRadialArc = (label, valueText, subText, pct, gradId, c1, c2) => {
+      const r = 28;
+      const circ = Math.PI * r;
+      const dash = (clamp(pct, 2, 100) / 100) * circ;
+      return `
+        <div class="radial-gauge-tile">
+          <svg width="84" height="52" viewBox="0 0 84 52">
+            <defs>
+              <linearGradient id="${gradId}" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="${c1}"/>
+                <stop offset="100%" stop-color="${c2}"/>
+              </linearGradient>
+            </defs>
+            <path d="M 14 44 A 28 28 0 0 1 70 44" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="6.5" stroke-linecap="round"/>
+            <path d="M 14 44 A 28 28 0 0 1 70 44" fill="none" stroke="url(#${gradId})" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}"/>
+            <text x="42" y="39" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700">${valueText}</text>
+          </svg>
+          <span class="radial-gauge-label">${label} • ${subText}</span>
+        </div>`;
+    };
+
     wrap.innerHTML = `
+      <div class="radial-gauges-row">
+        ${makeRadialArc('UV', uvVal, uvWord, uvPos, 'uvArcG', '#38bdf8', '#f97316')}
+        ${makeRadialArc('EAQI', eaqi, aqiWord, aqiPos, 'aqiArcG', '#34d399', '#fb7185')}
+      </div>
       <div>
-        <div class="gauge-meta"><span>Avrupa Hava Kalitesi (EAQI)</span><strong>${eaqi} • ${aqiWord}</strong></div>
-        <div class="aqi-spectrum-bar"><span class="aqi-dot" style="left:${aqiPos.toFixed(1)}%"></span></div>
         <div class="aqi-pills">
           <span class="aqi-chip">PM2.5: <b>${pm25}</b></span>
           <span class="aqi-chip">PM10: <b>${pm10}</b></span>
@@ -2466,6 +2991,14 @@ export class DashboardUI {
         attributionControl: false,
         scrollWheelZoom: false
       });
+      if (!this._routeMapRO && typeof ResizeObserver !== 'undefined') {
+        this._routeMapRO = new ResizeObserver(() => {
+          if (this._routeMiniMap && host.offsetWidth > 40) {
+            this._routeMiniMap.invalidateSize({ animate: false });
+          }
+        });
+        this._routeMapRO.observe(host);
+      }
       const rBase = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
         maxNativeZoom: 16,
         maxZoom: 18
@@ -2574,6 +3107,12 @@ export class DashboardUI {
 
     if (boundsPts.length >= 2) {
       this._routeMiniMap.fitBounds(boundsPts, { padding: [22, 22], animate: false });
+      setTimeout(() => {
+        if (this._routeMiniMap && host.offsetWidth > 40) {
+          this._routeMiniMap.invalidateSize({ animate: false });
+          this._routeMiniMap.fitBounds(boundsPts, { padding: [22, 22], animate: false });
+        }
+      }, 180);
     }
   }
 

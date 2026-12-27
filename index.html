@@ -2,80 +2,132 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gemini Atmos // Operasyonel Meteoroloji İstasyonu</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Gemini Atmos — Yeni Nesil Atmosfer &amp; Meteoroloji Platformu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
-<body class="mode-standard">
-  <!-- Smart Single-Layer Launch Splash (500ms if cached, max 1800ms cold boot) -->
-  <div id="atmos-launch-splash" class="atmos-launch-splash" aria-hidden="true" style="position:fixed;inset:0;z-index:9999;background:#070d19;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity 0.45s ease;">
-    <img src="./assets/icon.png" alt="Gemini Atmos" class="splash-logo-img" style="width:92px;height:92px;border-radius:22px;box-shadow:0 16px 40px rgba(56,189,248,0.28);" onerror="this.style.display='none'" />
-    <div class="splash-brand-title" style="font-size:24px;font-weight:600;letter-spacing:-0.3px;color:#ffffff;">Gemini Atmos</div>
-    <div class="splash-brand-sub" style="font-size:12px;color:rgba(255,255,255,0.62);letter-spacing:0.06em;text-transform:uppercase;">Operasyonel Meteoroloji İstasyonu</div>
-    <div class="splash-progress-track" style="width:168px;height:3px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;margin-top:6px;">
+<body class="mode-standard" data-atmos-mood="rain">
+  <!-- Launch Splash -->
+  <div id="atmos-launch-splash" class="atmos-launch-splash" aria-hidden="true" style="position:fixed;inset:0;z-index:9999;background:radial-gradient(circle at 50% 40%, #0f2547 0%, #060d1c 75%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity 0.45s ease;">
+    <img src="./assets/icon.png" alt="Gemini Atmos" class="splash-logo-img" style="width:96px;height:96px;border-radius:24px;box-shadow:0 20px 50px rgba(56,189,248,0.34);" onerror="this.style.display='none'" />
+    <div class="splash-brand-title" style="font-size:24px;font-weight:700;letter-spacing:-0.03em;color:#ffffff;">Gemini Atmos</div>
+    <div class="splash-brand-sub" style="font-size:11.5px;color:rgba(186,230,253,0.72);letter-spacing:0.12em;text-transform:uppercase;">Atmosferik Zekâ &amp; Sinoptik İstasyon</div>
+    <div class="splash-progress-track" style="width:170px;height:3px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;margin-top:6px;">
       <div class="splash-progress-bar"></div>
     </div>
   </div>
   <script>window.__atmosSplashStart = performance.now();</script>
 
-  <!-- Layered CSS Atmospheric Sky Fallback (Shown instantly if WebGL context is lost/unavailable) -->
+  <!-- Living 3D WebGL Atmosphere Backdrop -->
   <div id="sky-css-fallback" class="sky-css-fallback" aria-hidden="true"></div>
-  <!-- 0.5x DPR WebGL Sky Shader Canvas -->
   <canvas id="atmosphere-webgl-canvas" class="fullscreen-webgl-canvas" aria-hidden="true"></canvas>
-  <!-- Fullscreen Dynamic Atmospheric Overlay Canvas -->
   <canvas id="atmosphere-canvas" class="fullscreen-sky-canvas"></canvas>
   <div class="sky-scrim" aria-hidden="true"></div>
 
-  <div class="app-shell">
-    <!-- Simulation Mode Security Lock Banner (Shown whenever What-If or Custom Elevation active) -->
-    <div id="sim-active-banner" class="sim-active-banner hidden" role="status">
-      <span>⚠️ <strong>SİMÜLASYON AKTİF</strong> (Gerçek Tahmin Değiştirildi)</span>
-      <button type="button" id="sim-banner-reset-btn" class="glass-pill-btn btn-xs">Sıfırla</button>
-    </div>
-
-    <!-- Live OTA Update Notification Banner -->
-    <div id="ota-update-banner" class="ota-update-banner hidden" role="status">
-      <span id="ota-banner-text">✨ Yeni Sürüm Mevcut — Şimdi Güncelle</span>
-      <div style="display:flex;gap:6px;align-items:center;">
-        <button type="button" id="ota-install-btn" class="glass-pill-btn btn-xs pill-accent">Şimdi Güncelle</button>
-        <button type="button" id="ota-dismiss-btn" class="glass-pill-btn icon-only btn-xs">✕</button>
+  <!-- Brand-New Spatial Shell: Persistent Desktop Sidebar + Main Canvas -->
+  <div class="v4-layout-root app-shell">
+    <!-- Status Banners -->
+    <div class="v4-banners-stack">
+      <div id="sim-active-banner" class="sim-active-banner hidden" role="status">
+        <span>⚠️ <strong>SİMÜLASYON AKTİF</strong> (Gerçek Tahmin Değiştirildi)</span>
+        <button type="button" id="sim-banner-reset-btn" class="v4-btn v4-btn-xs">Sıfırla</button>
+      </div>
+      <div id="ota-update-banner" class="ota-update-banner hidden" role="status">
+        <span id="ota-banner-text">✨ Yeni Sürüm Mevcut — Şimdi Güncelle</span>
+        <div class="v4-row-gap">
+          <button type="button" id="ota-install-btn" class="v4-btn v4-btn-xs v4-btn-accent">Şimdi Güncelle</button>
+          <button type="button" id="ota-dismiss-btn" class="v4-btn v4-btn-xs">✕</button>
+        </div>
+      </div>
+      <div id="offline-cache-banner" class="offline-cache-banner hidden" role="status">
+        <span id="offline-cache-text">📡 Çevrimdışı Önbellek • Son güncelleme: --:--</span>
       </div>
     </div>
 
-    <!-- Offline IndexedDB Cache Banner -->
-    <div id="offline-cache-banner" class="offline-cache-banner hidden" role="status">
-      <span id="offline-cache-text">📡 Çevrimdışı Önbellek • Son güncelleme: --:--</span>
-    </div>
+    <!-- Desktop Left Navigation Rail (Cleanly adapts to Top/Bottom bar on Mobile) -->
+    <aside class="v4-sidebar" aria-label="Ana Navigasyon">
+      <div class="v4-sidebar-brand">
+        <img src="./assets/brand-mark.webp" alt="Gemini Atmos" class="v4-brand-orb" width="38" height="38" onerror="this.style.display='none'" />
+        <div class="v4-brand-copy">
+          <strong class="v4-brand-title">Gemini Atmos</strong>
+          <span class="v4-brand-sub">Atmosfer İstasyonu</span>
+        </div>
+      </div>
 
-    <!-- Ergonomic 2-Row Floating Liquid Glass Top Bar (44px Touch Targets) -->
-    <header class="glass-card floating-topbar">
-      <!-- Row 1: Cities + Flexible Search + GPS + Settings Gear -->
-      <div class="topbar-row-1">
-        <button type="button" id="saved-cities-btn" class="glass-pill-btn touch-44" title="Kayıtlı Şehirler" aria-label="Kayıtlı Şehirler">
-          <span class="btn-ico">☰</span>
-          <span class="cities-btn-label">Şehirler</span>
+      <!-- Primary 4-Section Navigation (Desktop Vertical / Mobile Bottom Pill) -->
+      <nav class="v4-nav-dock editorial-dock" role="navigation" aria-label="Görünüm Sekmeleri">
+        <div class="v4-nav-list editorial-tabs" role="tablist">
+          <button type="button" class="seg-tab active" data-tab="overview" role="tab" aria-selected="true">
+            <span class="v4-nav-ico">🌤️</span>
+            <span class="v4-nav-lbl">Özet</span>
+          </button>
+          <button type="button" class="seg-tab" data-tab="radar" role="tab" aria-selected="false">
+            <span class="v4-nav-ico">🛰️</span>
+            <span class="v4-nav-lbl">Radar</span>
+          </button>
+          <button type="button" class="seg-tab" data-tab="atmosphere" role="tab" aria-selected="false">
+            <span class="v4-nav-ico">📊</span>
+            <span class="v4-nav-lbl">Atmosfer</span>
+          </button>
+          <button type="button" class="seg-tab" data-tab="route" role="tab" aria-selected="false">
+            <span class="v4-nav-ico">🛣️</span>
+            <span class="v4-nav-lbl">Rota</span>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Desktop Sidebar Quick Status & Controls -->
+      <div class="v4-sidebar-meta">
+        <div class="v4-meta-card">
+          <span class="v4-kicker">VERİ &amp; ÇALIŞTIRMA</span>
+          <span id="data-source-pill" class="status-pill pill-live">Yükleniyor...</span>
+          <div id="ensemble-source-meta" class="v4-tiny-meta">ECMWF • GFS • ICON • MET.no</div>
+        </div>
+        <button type="button" id="saved-cities-btn" class="v4-sidebar-btn touch-44" title="Kayıtlı Şehirler">
+          <span>☰</span>
+          <span class="cities-btn-label">Kayıtlı Şehirler &amp; Geçitler</span>
         </button>
+      </div>
+    </aside>
 
-        <div class="search-cluster">
-          <input type="text" id="location-search-input" class="glass-input" placeholder="🔍 Şehir / Geçit Ara..." autocomplete="off" />
+    <!-- Main Workspace Area -->
+    <div class="v4-main-workspace">
+      <!-- Top Command Strip -->
+      <header class="v4-topbar editorial-topbar">
+        <div class="v4-mobile-brand">
+          <img src="./assets/brand-mark.webp" alt="" class="v4-brand-orb-sm" width="28" height="28" onerror="this.style.display='none'" />
+          <button type="button" id="mobile-cities-trigger" class="v4-pill-btn touch-44" onclick="document.getElementById('saved-cities-btn')?.click()">☰ Şehirler</button>
+        </div>
+
+        <div class="search-cluster v4-search-box">
+          <span class="v4-search-ico" aria-hidden="true">⌕</span>
+          <input type="text" id="location-search-input" class="ed-search-input" placeholder="Şehir, ilçe, dağ geçidi veya koordinat ara..." autocomplete="off" />
           <div id="search-results-dropdown" class="search-results-dropdown"></div>
         </div>
 
-        <div class="topbar-actions-right">
-          <button type="button" id="gps-locate-btn" class="glass-pill-btn icon-only touch-44" title="Konumumu Kullan" aria-label="Konumumu Kullan">📍</button>
+        <div class="topbar-actions-right v4-top-controls">
+          <div class="mode-switch-group ed-mode-group" role="group" aria-label="Deneyim Modu">
+            <button type="button" id="mode-standard-btn" class="mode-switch-btn active" data-mode="standard">Standart</button>
+            <button type="button" id="mode-expert-btn" class="mode-switch-btn" data-mode="expert">Uzman</button>
+          </div>
+          <button type="button" id="sky-immersion-btn" class="v4-icon-pill touch-44" title="Saf Gökyüzü Panorama Modu" aria-pressed="false">🌌</button>
+          <button type="button" id="gps-locate-btn" class="v4-icon-pill touch-44" title="GPS Konumum">📍</button>
           <div class="tools-menu-wrap">
-            <button type="button" id="tools-menu-btn" class="glass-pill-btn icon-only touch-44" title="Araçlar &amp; Ayarlar" aria-label="Araçlar ve Ayarlar">⚙️</button>
-            <div id="tools-popover" class="glass-card tools-popover">
-              <div class="popover-meta">
-                <span id="data-source-pill" class="status-pill pill-live">Yükleniyor...</span>
-              </div>
+            <button type="button" id="tools-menu-btn" class="v4-icon-pill touch-44" title="Araçlar &amp; Ayarlar">⚙️</button>
+            <div id="tools-popover" class="v4-glass-popover tools-popover">
               <button type="button" id="unit-toggle-btn" class="popover-item">🌡️ Birim Seçimi: °C / °F (°C)</button>
               <button type="button" id="tools-whatif-btn" class="popover-item">🧪 What-If Lab Simülatörü</button>
               <button type="button" id="export-json-btn" class="popover-item">📄 JSON Rapor Paylaş</button>
               <button type="button" id="export-csv-btn" class="popover-item">📊 CSV Rapor Paylaş</button>
               <button type="button" id="eco-pause-btn" class="popover-item">⏸️ Eco Mod</button>
+              <button type="button" id="quality-mode-btn" class="popover-item">🎨 3D Kalite: Oto</button>
+              <button type="button" id="reduced-motion-btn" class="popover-item">🎞️ Azaltılmış Hareket: Oto</button>
+              <button type="button" id="gemini-key-btn" class="popover-item">✨ Gemini AI Anahtarı</button>
               <button type="button" id="battery-opt-btn" class="popover-item">🔋 Pil Optimizasyonu Kontrolü</button>
               <button type="button" id="tools-diag-btn" class="popover-item">🩺 Sistem &amp; Doğrulama Tanısı</button>
               <button type="button" id="topbar-ota-btn" class="popover-item version-ota-item">🔄 Güncelleme Denetle (v1.0.x)</button>
@@ -87,595 +139,650 @@
             </div>
           </div>
         </div>
+      </header>
+
+      <!-- Saved Cities Overlay Modal -->
+      <div id="cities-drawer" class="cities-modal-backdrop" aria-hidden="true">
+        <div class="v4-panel cities-modal">
+          <div class="cities-modal-head">
+            <div>
+              <span class="v4-kicker">HAVA DURUMU LİSTESİ</span>
+              <h3>Kayıtlı Şehirler &amp; Geçitler</h3>
+            </div>
+            <div class="action-cluster">
+              <button type="button" id="save-current-city-btn" class="v4-btn v4-btn-accent">+ Aktif Konumu Kaydet</button>
+              <button type="button" id="close-cities-btn" class="v4-btn">✕</button>
+            </div>
+          </div>
+          <div id="saved-cities-grid" class="saved-cities-grid"></div>
+        </div>
       </div>
 
-      <!-- Row 2: 4 Equal Tabs -->
-      <nav class="segmented-control" role="tablist" aria-label="Görünüm Sekmeleri">
-        <button type="button" class="seg-tab active" data-tab="overview" role="tab" aria-selected="true">Özet</button>
-        <button type="button" class="seg-tab" data-tab="radar" role="tab" aria-selected="false">Radar</button>
-        <button type="button" class="seg-tab" data-tab="atmosphere" role="tab" aria-selected="false">Atmosfer</button>
-        <button type="button" class="seg-tab" data-tab="route" role="tab" aria-selected="false">Rota</button>
-      </nav>
-    </header>
+      <!-- ==================== TAB 1: GENEL BAKIŞ (LIVING 12-COL BENTO STAGE) ==================== -->
+      <main id="tab-overview" class="tab-panel active">
+        <!-- Scenic Hero Panorama Banner -->
+        <section class="v4-hero-banner editorial-overview-stage">
+          <div class="v4-hero-grid editorial-stage-top">
+            <!-- Left Hero Readout -->
+            <div class="v4-hero-copy editorial-hero">
+              <div class="v4-loc-row">
+                <h1 id="hero-location-title">İstanbul</h1>
+                <span id="hero-high-low" class="v4-hilo-pill">Y:--° • D:--°</span>
+              </div>
+              <p id="hero-coords" class="v4-coords-line">41.008°K, 28.978°D • Rakım: 39 m</p>
 
-    <!-- Saved Cities Overlay Modal (Apple Weather List) -->
-    <div id="cities-drawer" class="cities-modal-backdrop" aria-hidden="true">
-      <div class="glass-card cities-modal">
-        <div class="cities-modal-head">
-          <div>
-            <span class="card-kicker">HAVA DURUMU LİSTESİ</span>
-            <h3>Kayıtlı Şehirler &amp; Geçitler</h3>
-          </div>
-          <div class="action-cluster">
-            <button type="button" id="save-current-city-btn" class="glass-pill-btn">+ Aktif Konumu Kaydet</button>
-            <button type="button" id="close-cities-btn" class="glass-pill-btn icon-only">✕</button>
-          </div>
-        </div>
-        <div id="saved-cities-grid" class="saved-cities-grid"></div>
-      </div>
-    </div>
-
-    <!-- ==================== TAB 1: GENEL BAKIŞ (APPLE BENTO) ==================== -->
-    <main id="tab-overview" class="tab-panel active">
-      <!-- Centered Apple Weather Hero -->
-      <section class="apple-hero">
-        <div class="hero-mode-strip">
-          <div class="mode-switch-group" role="group" aria-label="Deneyim Modu">
-            <button type="button" id="mode-standard-btn" class="mode-switch-btn active" data-mode="standard">Standart</button>
-            <button type="button" id="mode-expert-btn" class="mode-switch-btn" data-mode="expert">Uzman</button>
-          </div>
-        </div>
-        <div class="hero-city-row">
-          <h1 id="hero-location-title">İstanbul</h1>
-        </div>
-        <div class="hero-verification-row expert-only">
-          <span id="hero-run-pill" class="hero-consensus-pill">Run --Z</span>
-          <span id="hero-mos-pill" class="hero-consensus-pill">NWP İç Tutarlılık Sapması: --°C</span>
-          <span id="hero-agreement-pill" class="hero-consensus-pill">Ensemble Uzlaşı: --%</span>
-        </div>
-        <p id="hero-coords" class="hero-subline">41.008°K, 28.978°D • Rakım: 39 m</p>
-
-        <div class="hero-temp-center">
-          <div id="hero-weather-icon" class="hero-icon-wrap"></div>
-          <div id="hero-temp" class="hero-giant-temp">--°</div>
-        </div>
-
-        <div class="hero-condition-row">
-          <span id="hero-phase-badge" class="hero-condition-label">Analiz Ediliyor</span>
-          <span id="hero-high-low" class="hero-hi-lo">Y:--° D:--°</span>
-        </div>
-        <p id="hero-feels" class="hero-feels-line">Hissedilen --° • Yaş Hazne (Tw) --°</p>
-        <p id="hero-active-time" class="hero-time-pill">--</p>
-
-        <div id="synoptic-delta-strip" class="glass-pill-strip">
-          <span class="delta-dot"></span>
-          <span id="synoptic-delta-text">Sinoptik telemetri yükleniyor...</span>
-        </div>
-        <div id="hero-metar-strip" class="glass-pill-strip metar-strip hidden">
-          <span class="metar-dot"></span>
-          <div class="metar-strip-body">
-            <span id="hero-metar-text">İstasyon gözlemi alınıyor...</span>
-            <code id="hero-metar-raw" class="metar-raw-code expert-only"></code>
-          </div>
-        </div>
-      </section>
-
-      <!-- Adiabatic Elevation Simulation Slider (Expert Mode) -->
-      <section class="glass-card elevation-bento expert-only">
-        <div class="card-head-row">
-          <span class="card-kicker">⛰️ ADİYABATİK YÜKSEKLİK SİMÜLASYONU</span>
-          <div class="elev-controls-right">
-            <span id="grid-res-badge" class="elev-delta-badge grid-res-pill">ECMWF ~9 km / ICON ~7 km</span>
-            <span id="live-elev-delta" class="elev-delta-badge">Lapse: 0.0°C</span>
-            <strong id="live-elev-val" class="elev-val-readout">39 m</strong>
-            <button type="button" id="reset-elev-btn" class="glass-pill-btn btn-xs">Gerçek Rakım</button>
-          </div>
-        </div>
-        <div class="elev-slider-row">
-          <span class="elev-bound">0 m</span>
-          <input type="range" id="live-elev-slider" min="0" max="3500" step="25" value="39" />
-          <span class="elev-bound">3500 m</span>
-        </div>
-      </section>
-
-      <!-- 60-Min Precipitation Nowcast + 24-Hour Interactive Scrubbing Strip -->
-      <section class="glass-card hourly-bento">
-        <div class="card-head-row">
-          <span class="card-kicker">⏱️ 60 DAKİKALIK YAĞIŞ (NOWCAST) &amp; 24 SAATLİK TAHMİN</span>
-          <span id="nowcast-summary-text" class="card-sub-meta">--</span>
-        </div>
-        <div id="nowcast-dry-strip" class="nowcast-dry-strip hidden">☁️ Önümüzdeki 60 dakika yağış beklenmiyor</div>
-        <div id="nowcast-wrap" class="nowcast-wrap">
-          <canvas id="nowcast-canvas"></canvas>
-        </div>
-        <div class="hourly-scrub-wrap">
-          <div id="hourly-scrub-hud" class="hourly-scrub-hud">Parmağınızı veya farenizi 24 saatlik eğri üzerinde gezdirin</div>
-          <canvas id="hourly-scrub-canvas"></canvas>
-        </div>
-        <div id="hourly-strip-wrap" class="hourly-strip"></div>
-      </section>
-
-      <!-- 10-Day Thermal Gradient Bands + 2-Column Bento Physics Cards -->
-      <section class="bento-main-layout">
-        <div class="glass-card daily-bento">
-          <div class="card-head-row">
-            <span class="card-kicker">📅 10 GÜNLÜK TAHMİN</span>
-            <span class="card-sub-meta">Min – Anlık – Maks</span>
-          </div>
-          <div id="daily-outlook-wrap" class="daily-list"></div>
-        </div>
-
-        <div class="bento-grid-2">
-          <!-- Analog Wind Compass -->
-          <div class="glass-card bento-card dial-bento-card">
-            <div class="card-head-row">
-              <span class="card-kicker">🧭 RÜZGAR PUSULASI</span>
-            </div>
-            <div class="dial-card-body">
-              <canvas id="wind-compass-canvas" class="dial-canvas"></canvas>
-              <div id="kpi-wind" class="dial-bottom-readout">--</div>
-              <div id="kpi-wind-sub" class="dial-sub-readout">--</div>
-            </div>
-          </div>
-
-          <!-- Analog Barometer Dial -->
-          <div class="glass-card bento-card dial-bento-card">
-            <div class="card-head-row">
-              <span class="card-kicker">🌡️ BAROMETRE</span>
-              <span id="kpi-pressure-sub" class="card-sub-meta">--</span>
-            </div>
-            <div class="dial-card-body">
-              <canvas id="barometer-dial-canvas" class="dial-canvas"></canvas>
-              <div id="kpi-pressure" class="dial-bottom-readout">-- hPa</div>
-              <div id="baro-sensor-badge" class="dial-sub-readout baro-sensor-inline hidden"></div>
-            </div>
-          </div>
-
-          <!-- Snow Physics, Nakaya Crystal & Black Ice (Wide Bento Card) -->
-          <div class="glass-card bento-card bento-span-2">
-            <div class="card-head-row">
-              <span class="card-kicker" id="snow-card-kicker">❄️ KAR &amp; YOL BUZLANMA DURUMU</span>
-              <span id="snow-card-submeta" class="card-sub-meta">Kar ve gizli buzlanma özeti</span>
-            </div>
-            <div class="snow-bento-layout">
-              <div class="snow-metrics">
-                <div class="snow-item">
-                  <span>Yağış &amp; Kar Penceresi</span>
-                  <strong id="snow-window-text">--</strong>
-                  <small id="snow-peak-interval" class="snow-sub-line">--</small>
-                </div>
-                <div class="snow-item">
-                  <span>Kar Örtüsü &amp; Olasılık (P10–P90)</span>
-                  <strong id="snow-range-val">--</strong>
-                  <small id="snow-net-depth" class="snow-sub-line">--</small>
-                </div>
-                <div class="snow-item crystal-item-row expert-only">
-                  <div id="snow-crystal-visual" class="crystal-viz-box"></div>
-                  <div>
-                    <span>Nakaya Kristal &amp; SLR Yoğunluğu</span>
-                    <strong id="snow-crystal-type">--</strong>
-                    <small id="snow-prob-p10-p90" class="snow-sub-line">--</small>
-                  </div>
-                </div>
-                <div class="snow-item">
-                  <span>Buzlanma, Vadi &amp; Radyatif Ayaz</span>
-                  <strong id="snow-black-ice">--</strong>
-                  <small id="snow-albedo-frost" class="snow-sub-line">--</small>
+              <div class="v4-temp-hero-row">
+                <div id="hero-temp" class="hero-giant-temp">--°</div>
+                <div class="v4-phase-meta">
+                  <span id="hero-phase-badge" class="v4-phase-chip">Analiz Ediliyor</span>
+                  <span id="hero-active-time" class="v4-time-chip">--</span>
+                  <span id="hero-feels" class="v4-feels-sub">Hissedilen --° • Yağış --%</span>
                 </div>
               </div>
 
-              <div class="risk-ring-card">
-                <span class="card-kicker">ULAŞIM RİSK HALKASI</span>
-                <div class="risk-ring-wrap">
-                  <svg viewBox="0 0 120 120" class="risk-ring-svg">
-                    <circle cx="60" cy="60" r="48" class="ring-track"></circle>
-                    <circle cx="60" cy="60" r="48" id="transport-risk-ring" class="ring-fill"></circle>
+              <div class="v4-ai-advisory">
+                <span class="v4-ai-spark">✦</span>
+                <p id="gemini-one-liner" class="v4-ai-text">Atmosfer telemetrisi analiz ediliyor...</p>
+              </div>
+
+              <div class="v4-expert-strip expert-only">
+                <span id="hero-run-pill" class="v4-token">Run --Z</span>
+                <span id="hero-mos-pill" class="v4-token">Sapma --°C</span>
+                <span id="hero-agreement-pill" class="v4-token">Uzlaşı --%</span>
+                <span id="gemini-confidence-pill" class="v4-token">Güven --%</span>
+              </div>
+            </div>
+
+            <!-- Centerpiece 3D VisionOS Weather Sculpture -->
+            <div class="v4-hero-art-col v3-hero-sculpture-zone" aria-hidden="true">
+              <div class="v4-hero-aura v3-hero-aura"></div>
+              <div id="hero-weather-icon" class="v4-sculpture-host v3-hero-sculpture"></div>
+            </div>
+
+            <!-- Right Next Hours & Sky Telemetry Panel -->
+            <aside class="v4-hero-aside editorial-right-glance" aria-label="Anlık Özet">
+              <div class="v4-aside-block">
+                <div class="v4-block-head">
+                  <span class="v4-kicker">YAKIN SAATLER</span>
+                  <button type="button" id="ed-glance-open-sheet" class="v4-link-pill">Detaylı Grafik ↓</button>
+                </div>
+                <div id="ed-glance-next-hours" class="ed-glance-hours-row">
+                  <span class="ed-glance-loading">Saatlik veri hazırlanıyor...</span>
+                </div>
+              </div>
+              <div class="v4-aside-block">
+                <div class="v4-block-head">
+                  <span class="v4-kicker">GÖKYÜZÜ &amp; UZLAŞI</span>
+                  <span id="ed-glance-sky-badge" class="v4-accent-tag">--</span>
+                </div>
+                <div id="ed-glance-sky" class="ed-glance-sky-grid"></div>
+              </div>
+            </aside>
+          </div>
+
+          <!-- Hidden legacy metric mirrors kept synced seamlessly -->
+          <div class="v4-visually-hidden" aria-hidden="true">
+            <span id="ed-wind">--</span>
+            <span id="ed-humidity">--</span>
+            <span id="ed-pressure">--</span>
+            <span id="ed-uv">--</span>
+            <span id="ed-feels">--</span>
+            <button type="button" id="forecast-sheet-toggle"></button>
+            <div id="forecast-sheet-backdrop"></div>
+          </div>
+        </section>
+
+        <!-- 4 Highlight Telemetry Metric Tiles -->
+        <section class="v4-kpi-grid" aria-label="Temel Atmosfer Metrikleri">
+          <article class="v4-kpi-tile">
+            <div class="v4-kpi-top"><span class="v4-kicker">💨 RÜZGAR &amp; HAMLE</span></div>
+            <strong id="kpi-wind" class="v4-kpi-val">--</strong>
+            <span id="kpi-wind-sub" class="v4-kpi-sub">--</span>
+          </article>
+          <article class="v4-kpi-tile">
+            <div class="v4-kpi-top"><span class="v4-kicker">💧 NEM &amp; ÇİY NOKTASI</span></div>
+            <strong id="kpi-humidity" class="v4-kpi-val">--</strong>
+            <span id="kpi-humidity-sub" class="v4-kpi-sub">--</span>
+          </article>
+          <article class="v4-kpi-tile">
+            <div class="v4-kpi-top">
+              <span class="v4-kicker">🧭 BAROMETRE</span>
+              <span id="baro-sensor-badge" class="v4-sensor-pill hidden">Sensör</span>
+            </div>
+            <strong id="kpi-pressure" class="v4-kpi-val">--</strong>
+            <span id="kpi-pressure-sub" class="v4-kpi-sub">--</span>
+          </article>
+          <article class="v4-kpi-tile">
+            <div class="v4-kpi-top"><span class="v4-kicker">☀️ UV &amp; HAVA KALİTESİ</span></div>
+            <strong id="kpi-aq" class="v4-kpi-val">--</strong>
+            <span id="kpi-aq-sub" class="v4-kpi-sub">--</span>
+          </article>
+        </section>
+
+        <!-- Main Living Bento Stream -->
+        <section id="forecast-sheet" class="v4-bento-stream open" aria-hidden="false" aria-label="Detaylı Tahmin ve Enstrümanlar">
+          <!-- Synoptic Observation + Gemini Action Grid -->
+          <div class="v4-panel v4-synoptic-bar">
+            <div class="v4-synoptic-left">
+              <div id="synoptic-delta-strip" class="v4-delta-line">
+                <span class="delta-dot"></span>
+                <span id="synoptic-delta-text">Sinoptik telemetri yükleniyor...</span>
+              </div>
+              <div id="hero-metar-strip" class="v4-delta-line hidden">
+                <span class="metar-dot"></span>
+                <span id="hero-metar-text">İstasyon gözlemi alınıyor...</span>
+                <code id="hero-metar-raw" class="metar-raw-code expert-only"></code>
+              </div>
+            </div>
+            <div id="gemini-action-pills" class="gemini-action-grid v4-action-trio"></div>
+          </div>
+
+          <!-- Expert Mode Adiabatic Elevation Slider -->
+          <div class="v4-panel expert-only v4-elev-panel">
+            <div class="card-head-row">
+              <span class="v4-kicker">🏔️ ADİYABATİK YÜKSEKLİK SİMÜLASYONU</span>
+              <div class="elev-controls-right">
+                <span id="grid-res-badge" class="v4-token">ECMWF ~9 km / ICON ~7 km</span>
+                <span id="live-elev-delta" class="v4-token">Lapse: 0.0°C</span>
+                <strong id="live-elev-val" class="elev-val-readout">39 m</strong>
+                <button type="button" id="reset-elev-btn" class="v4-btn v4-btn-xs">Gerçek Rakım</button>
+              </div>
+            </div>
+            <div class="elev-slider-row">
+              <span class="elev-bound">0 m</span>
+              <input type="range" id="live-elev-slider" min="0" max="3500" step="25" value="39" />
+              <span class="elev-bound">3500 m</span>
+            </div>
+          </div>
+
+          <!-- Primary Split: 24h Curve & Nowcast (8 cols) + 7/10-Day Forecast (4 cols) -->
+          <div class="v4-main-bento-grid">
+            <div class="v4-panel v4-span-8">
+              <div class="card-head-row">
+                <span class="v4-kicker">📈 60 DK YAĞIŞ &amp; 24 SAATLİK TERMAL EĞRİ</span>
+                <span id="nowcast-summary-text" class="v4-sub-tag">--</span>
+              </div>
+              <div id="nowcast-dry-strip" class="nowcast-dry-strip hidden">Önümüzdeki 60 dakika yağış beklenmiyor</div>
+              <div id="nowcast-wrap" class="nowcast-wrap"><canvas id="nowcast-canvas"></canvas></div>
+              <div class="hourly-scrub-wrap">
+                <div id="hourly-scrub-hud" class="hourly-scrub-hud">Eğri üzerinde gezinerek saatlik değerleri ve 3D gökyüzünü önizleyin</div>
+                <div id="hourly-echarts-host" class="hourly-echarts-host"></div>
+                <canvas id="hourly-scrub-canvas"></canvas>
+              </div>
+              <div id="hourly-strip-wrap" class="hourly-strip"></div>
+            </div>
+
+            <div class="v4-panel v4-span-4">
+              <div class="card-head-row">
+                <span class="v4-kicker">📅 HAFTALIK TAHMİN</span>
+                <div class="action-cluster">
+                  <button type="button" class="v4-btn v4-btn-xs daily-span-btn active" data-days="7">7 Gün</button>
+                  <button type="button" class="v4-btn v4-btn-xs daily-span-btn" data-days="10">10 Gün</button>
+                </div>
+              </div>
+              <div id="daily-outlook-wrap" class="daily-list"></div>
+            </div>
+          </div>
+
+          <!-- Instruments & Radar Grid -->
+          <div class="v4-instruments-grid">
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">🧭 RÜZGAR PUSULASI</span>
+              </div>
+              <div class="dial-canvas-wrap">
+                <canvas id="wind-compass-canvas" class="dial-canvas"></canvas>
+                <div class="dial-bottom-readout" id="wind-dial-readout">-- km/sa</div>
+                <div class="dial-sub-readout" id="wind-dial-sub">Hamle: --</div>
+              </div>
+            </div>
+
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">⏱️ BAROMETRE &amp; TREND</span>
+                <span class="v4-sub-tag" id="baro-trend-badge">--</span>
+              </div>
+              <div class="dial-canvas-wrap">
+                <canvas id="barometer-dial-canvas" class="dial-canvas"></canvas>
+                <div class="dial-bottom-readout" id="baro-dial-readout">-- hPa</div>
+                <div class="dial-sub-readout" id="baro-sensor-inline">Model Basıncı</div>
+                <div class="sparkline-box"><canvas id="pressure-sparkline-canvas"></canvas></div>
+              </div>
+            </div>
+
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">☀️ GÜNEŞ &amp; AY YÖRÜNGESİ</span>
+                <span class="v4-sub-tag">Altın / Mavi Saat</span>
+              </div>
+              <div id="celestial-dome-container"></div>
+              <div class="celestial-meta-grid" id="celestial-meta-grid"></div>
+            </div>
+
+            <div class="v4-panel v4-radar-preview-card" id="overview-radar-card">
+              <div class="card-head-row">
+                <span class="v4-kicker">🛰️ CANLI RADAR ÖNİZLEME</span>
+                <button type="button" id="overview-open-radar-btn" class="v4-btn v4-btn-xs v4-btn-accent">Tam Ekran →</button>
+              </div>
+              <div class="radar-mini-stage">
+                <canvas id="overview-radar-preview"></canvas>
+                <div class="radar-mini-overlay">
+                  <span id="radar-mini-status" class="radar-mini-chip">RainViewer Hazır</span>
+                  <span id="radar-mini-meta" class="radar-mini-sub">--</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Air Quality + Cloud Layers + Snow/Road Physics -->
+          <div class="v4-secondary-grid">
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">🌬️ HAVA KALİTESİ &amp; BULUT KATMANI</span>
+                <span id="aqi-status-chip" class="v4-token">EAQI --</span>
+              </div>
+              <div id="atmos-gauges-wrap" class="radial-gauges-row"></div>
+              <div id="aqi-bento-body"></div>
+              <div id="clouds-bento-body" class="clouds-deck"></div>
+            </div>
+
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span id="snow-card-kicker" class="v4-kicker">❄️ YAĞIŞ FAZI &amp; ULAŞIM RİSKİ</span>
+                <span id="snow-card-submeta" class="v4-sub-tag">--</span>
+              </div>
+              <div class="snow-bento-layout compact-risk">
+                <div class="risk-ring-card">
+                  <svg class="risk-ring-svg" viewBox="0 0 110 110" width="96" height="96">
+                    <circle class="risk-ring-bg" cx="55" cy="55" r="46" />
+                    <circle id="transport-risk-ring" class="risk-ring-fg" cx="55" cy="55" r="46" stroke-dasharray="289.03" stroke-dashoffset="289.03" />
                   </svg>
-                  <div class="risk-ring-center">
-                    <strong id="transport-risk-score">%0</strong>
-                    <small>Risk</small>
+                  <div class="risk-ring-meta">
+                    <strong id="transport-risk-score" class="risk-score-val">--%</strong>
+                    <span id="transport-risk-label" class="v4-sub-tag">Düşük Risk</span>
+                    <div class="risk-bar-track"><div id="transport-risk-bar" class="risk-bar-fill"></div></div>
+                  </div>
+                  <div id="transport-subrisk-grid" class="subrisk-grid"></div>
+                </div>
+                <div class="snow-metrics">
+                  <div class="snow-item">
+                    <span>Kar / Don Olasılığı</span>
+                    <strong id="snow-prob-p10-p90" class="accent-sky">--</strong>
+                    <div class="snow-sub-inline">P50: <b id="snow-range-val">--</b></div>
+                  </div>
+                  <div class="snow-item">
+                    <span>Gizli Buzlanma &amp; Albedo</span>
+                    <strong id="snow-black-ice" class="accent-amber">--</strong>
+                    <div id="snow-albedo-frost" class="snow-sub-inline">--</div>
+                  </div>
+                  <div class="snow-item expert-only">
+                    <span>Nakaya Kristal Tipi</span>
+                    <div class="crystal-row-wrap">
+                      <div id="snow-crystal-visual" class="crystal-svg-slot"></div>
+                      <strong id="snow-crystal-type" class="accent-cyan">--</strong>
+                    </div>
+                  </div>
+                  <div class="snow-item">
+                    <span>Net Örtü &amp; Zirve Saati</span>
+                    <strong id="snow-net-depth" class="accent-emerald">--</strong>
+                    <div id="snow-peak-interval" class="snow-sub-inline">--</div>
+                    <div id="snow-window-text" class="snow-sub-inline"></div>
                   </div>
                 </div>
-                <div id="transport-risk-bar" style="display:none"></div>
-                <p id="transport-risk-label" class="risk-ring-caption">--</p>
-                <div id="transport-subrisk-grid" class="subrisk-grid"></div>
               </div>
             </div>
           </div>
 
-          <!-- Layered Cloud & Air Quality (EAQI) -->
-          <div class="glass-card bento-card bento-span-2">
+          <!-- Modular Plugins Showcase -->
+          <div class="v4-plugins-section">
             <div class="card-head-row">
-              <span class="card-kicker">🫁 HAVA KALİTESİ &amp; BULUT KATMANI</span>
-              <span id="kpi-aq" class="card-sub-meta">--</span>
+              <span class="v4-kicker">🧩 MODÜLER ATMOSFER EKLENTİLERİ</span>
+              <span class="v4-sub-tag" id="plugins-active-count">3 Eklenti Aktif</span>
             </div>
-            <div id="atmos-gauges-wrap" class="gauges-grid-compact"></div>
-            <div class="bento-footer-stats">
-              <span id="kpi-humidity">--</span>
-              <span id="kpi-humidity-sub" class="expert-only">--</span>
-              <span id="kpi-aq-sub" class="expert-only">--</span>
+            <div id="plugins-container" class="plugins-grid"></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- ==================== TAB 2: CANLI RADAR & 3D KÜRE ==================== -->
+      <section id="tab-radar" class="tab-panel">
+        <div id="sec-map" class="v4-panel map-panel">
+          <div class="map-toolbar">
+            <div>
+              <span class="v4-kicker">🛰️ CANLI RADAR &amp; 3D KÜRESEL AKIŞ MOTORU</span>
+              <p class="v4-sub-tag">Esri Dark Gray • RainViewer dBZ Radarı • 10m/850/500 hPa Akış &amp; Marching Squares İzobar</p>
+            </div>
+            <div class="action-cluster">
+              <div class="radar-view-toggle" role="group" aria-label="Radar Görünümü">
+                <button type="button" id="radar-view-map-btn" class="v4-btn v4-btn-xs active">🗺️ Leaflet Radarı</button>
+                <button type="button" id="radar-view-globe-btn" class="v4-btn v4-btn-xs">🌍 3D Küre</button>
+              </div>
+              <div class="wind-level-group" role="group" aria-label="Rüzgar İrtifası">
+                <button type="button" class="v4-btn v4-btn-xs wind-lvl-btn active" data-level="10m">10m Yüzey</button>
+                <button type="button" class="v4-btn v4-btn-xs wind-lvl-btn" data-level="850hPa">850 hPa</button>
+                <button type="button" class="v4-btn v4-btn-xs wind-lvl-btn" data-level="500hPa">500 hPa</button>
+              </div>
+              <button type="button" id="map-sat-btn" class="v4-btn v4-btn-xs">🛰️ Uydu IR</button>
+              <button type="button" id="map-route-mode-btn" class="v4-btn v4-btn-xs">📍 Rota Çiz</button>
             </div>
           </div>
 
-          <!-- Sun & Moon Celestial Arc -->
-          <div class="glass-card bento-card bento-span-2">
-            <div class="card-head-row">
-              <span class="card-kicker">☀️ GÜNEŞ &amp; AY YAYI</span>
-              <span class="card-sub-meta">Altın / Mavi Saat • UV</span>
+          <div class="map-canvas-wrap">
+            <div id="three-globe-host" class="three-globe-host hidden"></div>
+            <div id="leaflet-map" class="leaflet-map-host"></div>
+            <canvas id="windy-map-canvas"></canvas>
+
+            <div class="map-floating-layers">
+              <div class="map-top-controls">
+                <button type="button" id="map-layers-toggle-btn" class="v4-btn v4-btn-xs">🎛️ Katmanlar</button>
+                <div class="map-zoom-controls">
+                  <button type="button" id="map-zoom-in" class="v4-btn icon-only">+</button>
+                  <button type="button" id="map-zoom-out" class="v4-btn icon-only">−</button>
+                </div>
+              </div>
+              <div id="map-layer-popover" class="map-layer-stack hidden">
+                <button type="button" class="v4-btn v4-btn-xs map-layer-btn active" data-layer="radar">🌧️ Yağış Radarı</button>
+                <button type="button" class="v4-btn v4-btn-xs map-layer-btn" data-layer="wind">💨 Rüzgar Akışı</button>
+                <button type="button" class="v4-btn v4-btn-xs map-layer-btn" data-layer="temp">🌡️ Sıcaklık</button>
+                <button type="button" class="v4-btn v4-btn-xs map-layer-btn" data-layer="snow">❄️ Kar Örtüsü</button>
+                <button type="button" id="map-isobars-btn" class="v4-btn v4-btn-xs active">〰️ İzobarlar</button>
+              </div>
             </div>
-            <div id="celestial-dome-container"></div>
+
+            <div id="map-point-card" class="map-point-card" aria-hidden="true"></div>
+            <div id="map-legend-bar" class="map-legend-bar">
+              <span id="map-legend-title">RainViewer dBZ</span>
+              <div id="map-legend-gradient" class="legend-gradient"></div>
+              <span id="map-legend-range">Hafif → Dolu</span>
+            </div>
+            <div id="map-hover-hud" class="map-hover-hud"></div>
+          </div>
+
+          <div class="timeline-bar">
+            <button type="button" id="timeline-play-btn" class="v4-btn v4-btn-accent">▶ Oynat</button>
+            <span id="timeline-label" class="timeline-label-text">Şimdi (0s)</span>
+            <input type="range" id="timeline-slider" min="-6" max="48" step="1" value="0" />
+            <span class="v4-sub-tag">-6s → +48s</span>
+          </div>
+          <div id="timeline-bookmarks" class="timeline-bookmarks"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: ATMOSFER & SAVAŞ ODASI ==================== -->
+      <section id="tab-atmosphere" class="tab-panel">
+        <div id="standard-atmosphere-wrap" class="standard-only">
+          <div class="v4-panel">
+            <div class="card-head-row">
+              <div>
+                <span class="v4-kicker">🌤️ GÜNLÜK YAŞAM &amp; ATMOSFER KONFORU</span>
+                <div class="v4-sub-tag">Yol sürüşü, basınç etkisi, spor uygunluğu ve nem konforu</div>
+              </div>
+            </div>
+            <div id="standard-atmosphere-cards" class="std-life-grid"></div>
+          </div>
+        </div>
+
+        <div class="expert-only v4-expert-stack">
+          <div class="grid-2">
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <div>
+                  <span class="v4-kicker">📊 TERMODİNAMİK SKEW-T LOG-P &amp; SOUNDING</span>
+                  <div id="sounding-status-badge" class="v4-sub-tag">--</div>
+                </div>
+                <div class="action-cluster">
+                  <button type="button" class="v4-btn v4-btn-xs sounding-mode-btn active" data-mode="skewt">Skew-T Log-P</button>
+                  <button type="button" class="v4-btn v4-btn-xs sounding-mode-btn" data-mode="profile">Katman Profili</button>
+                </div>
+              </div>
+              <div class="chart-box"><canvas id="sounding-canvas"></canvas></div>
+            </div>
+
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">❄️ SAATLİK KÜMÜLATİF KAR (P10 / P50 / P90) &amp; YAĞIŞ</span>
+                <span class="v4-sub-tag">Crosshair ile detay okuyun</span>
+              </div>
+              <div class="chart-box"><canvas id="snow-chart-canvas"></canvas></div>
+            </div>
+          </div>
+
+          <div id="sec-warroom" class="v4-panel">
+            <div class="card-head-row">
+              <div>
+                <span class="v4-kicker">⚔️ ÇOKLU NWP MODEL "SAVAŞ ODASI" (SPAGHETTİ &amp; AYRIŞMA NOKTASI)</span>
+                <div id="warroom-bifurcation-reason" class="v4-sub-tag">ECMWF IFS • NOAA GFS • DWD ICON</div>
+              </div>
+              <div class="action-cluster">
+                <span id="warroom-bifurcation-badge" class="status-pill pill-cache">Ayrışma: --</span>
+                <button type="button" class="v4-btn v4-btn-xs warroom-horizon-btn active" data-h="48h">48 Saat</button>
+                <button type="button" class="v4-btn v4-btn-xs warroom-horizon-btn" data-h="14d">14 Gün</button>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="warroom-canvas"></canvas></div>
+          </div>
+
+          <div class="grid-3">
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">🌡️ SICAKLIK + %80 GÜVEN BANDI</span>
+                <div class="action-cluster">
+                  <button type="button" class="v4-btn v4-btn-xs temp-horizon-btn active" data-h="48h">48s</button>
+                  <button type="button" class="v4-btn v4-btn-xs temp-horizon-btn" data-h="14d">14g</button>
+                </div>
+              </div>
+              <div class="chart-box"><canvas id="temp-chart-canvas"></canvas></div>
+            </div>
+
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">🧭 RÜZGAR GÜLÜ (48 SAAT)</span>
+                <span class="v4-sub-tag">16 Sektör</span>
+              </div>
+              <div class="windrose-wrap"><canvas id="windrose-canvas"></canvas></div>
+            </div>
+
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">📉 BASINÇ &amp; NEM KORELASYONU</span>
+                <span class="v4-sub-tag">48s Sinoptik</span>
+              </div>
+              <div class="chart-box"><canvas id="press-rh-canvas"></canvas></div>
+            </div>
+          </div>
+
+          <div class="v4-panel">
+            <div class="card-head-row">
+              <span class="v4-kicker">🛰️ ÖZEL SEKTÖR PROFİLLERİ</span>
+              <div class="sector-tabs">
+                <button type="button" class="v4-btn v4-btn-xs sector-tab active" data-sector="general">Genel</button>
+                <button type="button" class="v4-btn v4-btn-xs sector-tab" data-sector="aviation">✈️ Havacılık</button>
+                <button type="button" class="v4-btn v4-btn-xs sector-tab" data-sector="astro">🔭 Astro</button>
+                <button type="button" class="v4-btn v4-btn-xs sector-tab" data-sector="agri">🌾 Tarım</button>
+              </div>
+            </div>
+            <div id="sector-cards-grid" class="sector-grid"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">📐 ÇOKLU MODEL KIYASLAMA &amp; DOĞRULAMA</span>
+                <span class="v4-sub-tag">MAE / RMSE / İsabet</span>
+              </div>
+              <div class="table-scroll-wrap">
+                <table class="dark-table">
+                  <thead>
+                    <tr>
+                      <th>Model</th><th>Sıc.</th><th>Yağış</th><th>850hPa</th><th>Sapma</th><th>Ağırlık</th>
+                    </tr>
+                  </thead>
+                  <tbody id="model-compare-tbody"></tbody>
+                </table>
+              </div>
+              <div id="verification-metrics-wrap"></div>
+            </div>
+
+            <div class="v4-panel">
+              <div class="card-head-row">
+                <span class="v4-kicker">🕰️ TARİHSEL İKLİM İKİZİ &amp; BRİFİNG</span>
+                <span class="v4-sub-tag">10 Yıl Arşiv + Anomaliler</span>
+              </div>
+              <div id="historical-analog-wrap"><p class="v4-sub-tag">Arşiv taranıyor...</p></div>
+              <div id="anomaly-badges" class="anomaly-list"></div>
+              <div class="briefing-box" id="chief-briefing-text">Brifing hazırlanıyor...</div>
+            </div>
           </div>
         </div>
       </section>
-    </main>
 
-    <!-- ==================== TAB 2: CANLI RADAR ==================== -->
-    <section id="tab-radar" class="tab-panel">
-      <div id="sec-map" class="glass-card map-panel">
-        <div class="map-toolbar">
-          <div>
-            <span class="card-kicker">🗺️ CANLI RADAR &amp; SİNOPTİK HARİTA MOTORU</span>
-            <p class="card-sub-meta">Esri Dark Gray (Anahtarsız) • RainViewer dBZ Radarı • Bilinear Rüzgar Akışı &amp; Marching Squares İzobar</p>
-          </div>
-          <div class="action-cluster">
-            <div class="wind-level-group" role="group" aria-label="Rüzgar İrtifası">
-              <button type="button" class="glass-pill-btn btn-xs wind-lvl-btn active" data-level="10m">10m Yüzey</button>
-              <button type="button" class="glass-pill-btn btn-xs wind-lvl-btn" data-level="850hPa">850 hPa</button>
-              <button type="button" class="glass-pill-btn btn-xs wind-lvl-btn" data-level="500hPa">500 hPa</button>
+      <!-- ==================== TAB 4: ROTA & GÖZCÜ ==================== -->
+      <section id="tab-route" class="tab-panel">
+        <div class="v4-panel route-command-card">
+          <div class="card-head-row">
+            <div>
+              <span class="v4-kicker">🛣️ GERÇEK KARAYOLU &amp; 4D ZAMAN-MEKÂN YOL METEOROLOJİSİ</span>
+              <span class="v4-sub-tag">OSRM Karayolu Rotası • 4D ETA Fiziği • Yan Rüzgar • Geçit &amp; Viyadük Analizi</span>
             </div>
-            <button type="button" id="map-sat-btn" class="glass-pill-btn btn-xs" title="RainViewer Kızılötesi Uydu Bulut Katmanı">🛰️ Uydu IR</button>
-            <button type="button" id="map-route-mode-btn" class="glass-pill-btn btn-xs">📍 Rota Çiz</button>
+            <span id="route-source-pill" class="status-pill pill-live">OSRM Hazır</span>
           </div>
+
+          <form id="route-form" class="route-form">
+            <input type="text" id="route-origin-input" class="glass-input" value="İstanbul" placeholder="Başlangıç (örn. İstanbul)" />
+            <input type="text" id="route-dest-input" class="glass-input" value="Ankara" placeholder="Varış (örn. Ankara)" />
+            <input type="datetime-local" id="route-departure-input" class="glass-input route-dt-input" title="Kalkış Saati" />
+            <select id="route-vehicle-select" class="glass-input route-vehicle-select" title="Araç Tipi">
+              <option value="car">🚗 Otomobil</option>
+              <option value="truck">🚛 Ağır Vasıta / Tır</option>
+              <option value="moto">🏍️ Motosiklet</option>
+            </select>
+            <button type="submit" class="v4-btn v4-btn-accent">4D Rota Analizi</button>
+          </form>
+
+          <div id="route-alternatives-bar" class="route-alternatives-bar"></div>
+          <div id="route-advisor-banner" class="route-advisor-banner"></div>
+
+          <div class="route-mini-map-wrap">
+            <div id="route-mini-map" class="route-mini-map"></div>
+            <div class="route-map-legend">
+              <span class="rl-chip green">● Güvenli</span>
+              <span class="rl-chip yellow">● Islak / Sis</span>
+              <span class="rl-chip orange">● Buz / Kar / Yan Rüzgar</span>
+              <span class="rl-chip red">● Kritik Geçit</span>
+              <span class="rl-chip pass">⛰️ Geçit • 🌉 Viyadük</span>
+            </div>
+          </div>
+
+          <div id="route-scrub-strip" class="route-scrub-strip">
+            Grafik üzerinde fare veya parmakla gezerek aracın kilometre ve varış saatindeki anlık yol meteorolojisini inceleyin.
+          </div>
+
+          <div id="route-summary-box"></div>
+          <div class="chart-box"><canvas id="route-chart-canvas"></canvas></div>
         </div>
 
-        <div class="map-canvas-wrap">
-          <div id="leaflet-map" class="leaflet-map-host"></div>
-          <canvas id="windy-map-canvas"></canvas>
+        <div id="sec-cross-section" class="v4-panel">
+          <div class="card-head-row">
+            <span class="v4-kicker">🏔️ 2.5D ATMOSFERİK DİKEY KESİT TÜNELİ (YÜZEY → 500 hPa)</span>
+            <span id="cross-section-meta" class="v4-sub-tag">--</span>
+          </div>
+          <div class="chart-box"><canvas id="cross-section-canvas"></canvas></div>
+        </div>
 
-          <!-- Collapsible Floating Liquid Glass Layer Selector (Top Right) -->
-          <div class="map-floating-layers">
-            <div class="map-top-controls">
-              <button type="button" id="map-layers-toggle-btn" class="glass-pill-btn btn-xs">🎛️ Katmanlar</button>
-              <div class="map-zoom-controls">
-                <button type="button" id="map-zoom-in" class="glass-pill-btn icon-only">+</button>
-                <button type="button" id="map-zoom-out" class="glass-pill-btn icon-only">−</button>
+        <div class="grid-2">
+          <div id="sec-sentinel" class="v4-panel">
+            <div class="card-head-row">
+              <div>
+                <span class="v4-kicker">🛡️ OTONOM GÖZCÜ (SENTINEL ALERTS • 72 SAAT)</span>
+                <div class="v4-sub-tag">Bileşik fizik kurallarıyla otomatik erken uyarı</div>
               </div>
+              <span id="sentinel-active-count" class="status-pill pill-live">0 Alarm</span>
             </div>
-            <div id="map-layer-popover" class="map-layer-stack hidden">
-              <button type="button" class="glass-pill-btn btn-xs map-layer-btn active" data-layer="radar">🌧️ Yağış Radarı</button>
-              <button type="button" class="glass-pill-btn btn-xs map-layer-btn" data-layer="wind">💨 Rüzgar Akışı</button>
-              <button type="button" class="glass-pill-btn btn-xs map-layer-btn" data-layer="temp">🌡️ Sıcaklık</button>
-              <button type="button" class="glass-pill-btn btn-xs map-layer-btn" data-layer="snow">❄️ Kar Örtüsü</button>
-              <button type="button" id="map-isobars-btn" class="glass-pill-btn btn-xs active">〰️ İzobarlar</button>
+            <div id="sentinel-custom-bar" class="sentinel-custom-bar">
+              <label>850hPa ≤ <input type="number" id="sent-t850" class="glass-input input-xs" value="-4" step="0.5" />°C</label>
+              <label>Nem ≥ <input type="number" id="sent-rh" class="glass-input input-xs" value="80" step="5" />%</label>
+              <label>3s ΔP ≤ <input type="number" id="sent-dp" class="glass-input input-xs" value="-2.0" step="0.5" />hPa</label>
+              <button type="button" id="sent-add-rule-btn" class="v4-btn v4-btn-xs v4-btn-accent">+ Özel Kural Tara</button>
             </div>
+            <div id="sentinel-rules-wrap" class="sentinel-list"></div>
           </div>
 
-          <!-- Floating Click-to-Inspect Point Telemetry Glass Card -->
-          <div id="map-point-card" class="map-point-card" aria-hidden="true"></div>
-
-          <div id="map-legend-bar" class="map-legend-bar">
-            <span id="map-legend-title">RainViewer dBZ</span>
-            <div id="map-legend-gradient" class="legend-gradient"></div>
-            <span id="map-legend-range">Hafif → Dolu</span>
-          </div>
-          <div id="map-hover-hud" class="map-hover-hud"></div>
-        </div>
-
-        <div class="timeline-bar">
-          <button type="button" id="timeline-play-btn" class="glass-pill-btn pill-accent">▶ Oynat</button>
-          <span id="timeline-label" class="timeline-label-text">Şimdi (0s)</span>
-          <input type="range" id="timeline-slider" min="-6" max="48" step="1" value="0" />
-          <span class="card-sub-meta">-6s → +48s</span>
-        </div>
-        <div id="timeline-bookmarks" class="timeline-bookmarks"></div>
-      </div>
-    </section>
-
-    <!-- ==================== TAB 3: ATMOSFER & SAVAŞ ODASI ==================== -->
-    <section id="tab-atmosphere" class="tab-panel">
-      <!-- Everyday Standart Atmosphere View (4 Lifestyle Comfort Cards) -->
-      <div id="standard-atmosphere-wrap" class="standard-only standard-atmo-wrap">
-        <div class="glass-card">
-          <div class="card-head-row">
-            <div>
-              <span class="card-kicker">🌤️ GÜNLÜK YAŞAM &amp; ATMOSFER KONFORU</span>
-              <div class="card-sub-meta">Yol sürüşü, basınç etkisi, spor uygunluğu ve nem konforu</div>
+          <div id="sec-matrix" class="v4-panel">
+            <div class="card-head-row">
+              <div>
+                <span class="v4-kicker">🛰️ BÖLGESEL SİNOPTİK OPERASYON MATRİSİ</span>
+                <div class="v4-sub-tag">Satıra dokunarak anlık konuma geçin</div>
+              </div>
+              <button type="button" id="matrix-refresh-btn" class="v4-btn v4-btn-xs">↻ Yenile</button>
+            </div>
+            <div class="matrix-table-wrap">
+              <table class="dark-table">
+                <thead>
+                  <tr><th>Konum</th><th>Sıcaklık</th><th>850 hPa</th><th>Faz</th><th>48s Kar</th><th>Risk</th></tr>
+                </thead>
+                <tbody id="ops-matrix-tbody">
+                  <tr><td colspan="6" class="v4-sub-tag">Bölgesel telemetri senkronize ediliyor...</td></tr>
+                </tbody>
+              </table>
             </div>
           </div>
-          <div id="standard-atmosphere-cards" class="std-life-grid"></div>
         </div>
-      </div>
-
-      <!-- Full Expert Atmospheric Sounding & Multi-Model War Room -->
-      <div class="expert-only expert-atmo-stack">
-      <div class="grid-2">
-        <div class="glass-card">
-          <div class="card-head-row">
-            <div>
-              <span class="card-kicker">📊 TERMODİNAMİK SKEW-T LOG-P &amp; SOUNDING</span>
-              <div id="sounding-status-badge" class="card-sub-meta">--</div>
-            </div>
-            <div class="action-cluster">
-              <button type="button" class="glass-pill-btn btn-xs sounding-mode-btn active" data-mode="skewt">Skew-T Log-P</button>
-              <button type="button" class="glass-pill-btn btn-xs sounding-mode-btn" data-mode="profile">Katman Profili</button>
-            </div>
-          </div>
-          <div class="chart-box"><canvas id="sounding-canvas"></canvas></div>
-        </div>
-
-        <div class="glass-card">
-          <div class="card-head-row">
-            <span class="card-kicker">❄️ SAATLİK KÜMÜLATİF KAR (P10 / P50 / P90) &amp; YAĞIŞ</span>
-            <span class="card-sub-meta">Crosshair ile detay okuyun</span>
-          </div>
-          <div class="chart-box"><canvas id="snow-chart-canvas"></canvas></div>
-        </div>
-      </div>
-
-      <div id="sec-warroom" class="glass-card">
-        <div class="card-head-row">
-          <div>
-            <span class="card-kicker">⚔️ ÇOKLU NWP MODEL "SAVAŞ ODASI" (SPAGHETTİ &amp; AYRIŞMA NOKTASI)</span>
-            <div id="warroom-bifurcation-reason" class="card-sub-meta">ECMWF IFS • NOAA GFS • DWD ICON</div>
-          </div>
-          <div class="action-cluster">
-            <span id="warroom-bifurcation-badge" class="status-pill pill-cache">Ayrışma: --</span>
-            <button type="button" class="glass-pill-btn btn-xs warroom-horizon-btn active" data-h="48h">48 Saat</button>
-            <button type="button" class="glass-pill-btn btn-xs warroom-horizon-btn" data-h="14d">14 Gün</button>
-          </div>
-        </div>
-        <div class="chart-box"><canvas id="warroom-canvas"></canvas></div>
-      </div>
-
-      <div class="grid-3">
-        <div class="glass-card">
-          <div class="card-head-row">
-            <span class="card-kicker">🌡️ SICAKLIK + %80 GÜVEN BANDI</span>
-            <div class="action-cluster">
-              <button type="button" class="glass-pill-btn btn-xs temp-horizon-btn active" data-h="48h">48s</button>
-              <button type="button" class="glass-pill-btn btn-xs temp-horizon-btn" data-h="14d">14g</button>
-            </div>
-          </div>
-          <div class="chart-box"><canvas id="temp-chart-canvas"></canvas></div>
-        </div>
-
-        <div class="glass-card">
-          <div class="card-head-row">
-            <span class="card-kicker">🧭 RÜZGAR GÜLÜ (48 SAAT)</span>
-            <span class="card-sub-meta">16 Sektör</span>
-          </div>
-          <div class="windrose-wrap"><canvas id="windrose-canvas"></canvas></div>
-        </div>
-
-        <div class="glass-card">
-          <div class="card-head-row">
-            <span class="card-kicker">📉 BASINÇ &amp; NEM KORELASYONU</span>
-            <span class="card-sub-meta">48s Sinoptik</span>
-          </div>
-          <div class="chart-box"><canvas id="press-rh-canvas"></canvas></div>
-        </div>
-      </div>
-
-      <div class="glass-card">
-        <div class="card-head-row">
-          <span class="card-kicker">🛰️ ÖZEL SEKTÖR PROFİLLERİ</span>
-          <div class="sector-tabs">
-            <button type="button" class="glass-pill-btn btn-xs sector-tab active" data-sector="general">Genel</button>
-            <button type="button" class="glass-pill-btn btn-xs sector-tab" data-sector="aviation">✈️ Havacılık</button>
-            <button type="button" class="glass-pill-btn btn-xs sector-tab" data-sector="astro">🔭 Astro</button>
-            <button type="button" class="glass-pill-btn btn-xs sector-tab" data-sector="agri">🌾 Tarım</button>
-          </div>
-        </div>
-        <div id="sector-cards-grid" class="sector-grid"></div>
-      </div>
-
-      <div class="grid-2">
-        <div class="glass-card">
-          <div class="card-head-row">
-            <span class="card-kicker">📐 ÇOKLU MODEL KIYASLAMA &amp; 7 GÜNLÜK DOĞRULAMA</span>
-            <span class="card-sub-meta">MAE / RMSE / İsabet</span>
-          </div>
-          <div class="table-scroll-wrap">
-            <table class="dark-table">
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th>Sıc.</th>
-                  <th>Yağış</th>
-                  <th>850hPa</th>
-                  <th>Sapma</th>
-                  <th>Ağırlık</th>
-                </tr>
-              </thead>
-              <tbody id="model-compare-tbody"></tbody>
-            </table>
-          </div>
-          <div id="verification-metrics-wrap"></div>
-        </div>
-
-        <div class="glass-card">
-          <div class="card-head-row">
-            <span class="card-kicker">🕰️ TARİHSEL İKLİM İKİZİ &amp; BAŞMETEOROLOG BRİFİNGİ</span>
-            <span class="card-sub-meta">10 Yıl Arşiv + Anomaliler</span>
-          </div>
-          <div id="historical-analog-wrap"><p class="card-sub-meta">Arşiv taranıyor...</p></div>
-          <div id="anomaly-badges" class="anomaly-list" style="margin-top:10px"></div>
-          <div class="briefing-box" id="chief-briefing-text">Brifing hazırlanıyor...</div>
-        </div>
-      </div>
-      </div>
-    </section>
-
-    <!-- ==================== TAB 4: ROTA & GÖZCÜ ==================== -->
-    <section id="tab-route" class="tab-panel">
-      <div class="glass-card route-command-card">
-        <div class="card-head-row">
-          <div>
-            <span class="card-kicker">🛣️ GERÇEK KARAYOLU &amp; 4D ZAMAN-MEKÂN YOL METEOROLOJİSİ</span>
-            <span class="card-sub-meta">OSRM Karayolu Rotası • 4D ETA Fiziği • Yan Rüzgar • Geçit &amp; Viyadük Analizi</span>
-          </div>
-          <span id="route-source-pill" class="status-pill pill-live">OSRM Hazır</span>
-        </div>
-
-        <form id="route-form" class="route-form">
-          <input type="text" id="route-origin-input" class="glass-input" value="İstanbul" placeholder="Başlangıç (örn. İstanbul)" style="flex:1.2" />
-          <input type="text" id="route-dest-input" class="glass-input" value="Ankara" placeholder="Varış (örn. Ankara)" style="flex:1.2" />
-          <input type="datetime-local" id="route-departure-input" class="glass-input route-dt-input" title="Kalkış Saati" />
-          <select id="route-vehicle-select" class="glass-input route-vehicle-select" title="Araç Tipi">
-            <option value="car">🚗 Otomobil</option>
-            <option value="truck">🚛 Ağır Vasıta / Tır</option>
-            <option value="moto">🏍️ Motosiklet</option>
-          </select>
-          <button type="submit" class="glass-pill-btn pill-accent">4D Rota Analizi</button>
-        </form>
-
-        <div id="route-alternatives-bar" class="route-alternatives-bar"></div>
-        <div id="route-advisor-banner" class="route-advisor-banner"></div>
-
-        <div class="route-mini-map-wrap">
-          <div id="route-mini-map" class="route-mini-map"></div>
-          <div class="route-map-legend">
-            <span class="rl-chip green">● Güvenli</span>
-            <span class="rl-chip yellow">● Islak / Sis</span>
-            <span class="rl-chip orange">● Buz / Kar / Yan Rüzgar</span>
-            <span class="rl-chip red">● Kritik Geçit</span>
-            <span class="rl-chip pass">⛰️ Geçit • 🌉 Viyadük</span>
-          </div>
-        </div>
-
-        <div id="route-scrub-strip" class="route-scrub-strip">
-          Grafik üzerinde fare veya parmakla gezerek aracın kilometre ve varış saatindeki anlık yol meteorolojisini inceleyin.
-        </div>
-
-        <div id="route-summary-box"></div>
-        <div class="chart-box"><canvas id="route-chart-canvas"></canvas></div>
-      </div>
-
-      <div id="sec-cross-section" class="glass-card">
-        <div class="card-head-row">
-          <span class="card-kicker">🏔️ 2.5D ATMOSFERİK DİKEY KESİT TÜNELİ (YÜZEY → 500 hPa / 5500 m)</span>
-          <span id="cross-section-meta" class="card-sub-meta">--</span>
-        </div>
-        <div class="chart-box"><canvas id="cross-section-canvas"></canvas></div>
-      </div>
-
-      <div class="grid-2">
-        <div id="sec-sentinel" class="glass-card">
-          <div class="card-head-row">
-            <div>
-              <span class="card-kicker">🛡️ OTONOM GÖZCÜ (SENTINEL ALERTS • 72 SAAT)</span>
-              <div class="card-sub-meta">Bileşik fizik kurallarıyla otomatik erken uyarı</div>
-            </div>
-            <span id="sentinel-active-count" class="status-pill pill-live">0 Alarm</span>
-          </div>
-          <div id="sentinel-custom-bar" class="sentinel-custom-bar">
-            <label>850hPa ≤ <input type="number" id="sent-t850" class="glass-input input-xs" value="-4" step="0.5" />°C</label>
-            <label>Nem ≥ <input type="number" id="sent-rh" class="glass-input input-xs" value="80" step="5" />%</label>
-            <label>3s ΔP ≤ <input type="number" id="sent-dp" class="glass-input input-xs" value="-2.0" step="0.5" />hPa</label>
-            <button type="button" id="sent-add-rule-btn" class="glass-pill-btn pill-accent btn-xs">+ Özel Kural Tara</button>
-          </div>
-          <div id="sentinel-rules-wrap" class="sentinel-list"></div>
-        </div>
-
-        <div id="sec-matrix" class="glass-card">
-          <div class="card-head-row">
-            <div>
-              <span class="card-kicker">🛰️ BÖLGESEL SİNOPTİK OPERASYON MATRİSİ</span>
-              <div class="card-sub-meta">Satıra dokunarak anlık konuma geçin</div>
-            </div>
-            <button type="button" id="matrix-refresh-btn" class="glass-pill-btn btn-xs">↻ Yenile</button>
-          </div>
-          <div class="matrix-table-wrap">
-            <table class="dark-table">
-              <thead>
-                <tr>
-                  <th>Konum</th>
-                  <th>Sıcaklık</th>
-                  <th>850 hPa</th>
-                  <th>Faz</th>
-                  <th>48s Kar</th>
-                  <th>Risk</th>
-                </tr>
-              </thead>
-              <tbody id="ops-matrix-tbody">
-                <tr><td colspan="6" class="card-sub-meta">Bölgesel telemetri senkronize ediliyor...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
+      </section>
+    </div>
   </div>
 
-  <!-- What-If Sensitivity Lab Glass Drawer (Opened via ⚙️ Tools Popover) -->
-  <aside id="whatif-drawer" class="ai-drawer-backdrop" aria-hidden="true">
-    <div class="glass-card ai-drawer-panel">
-      <div class="ai-drawer-head">
-        <div class="ai-brand-row">
-          <span class="ai-fab-orb sm">🧪</span>
-          <div>
-            <span class="card-kicker">TERMODİNAMİK HASSASİYET LABORATUVARI</span>
-            <h3>What-If Fizik Simülatörü</h3>
-          </div>
-        </div>
-        <button type="button" id="whatif-drawer-close" class="glass-pill-btn icon-only">✕</button>
+  <!-- What-If Scenario Simulator Overlay Drawer -->
+  <div id="whatif-drawer" class="whatif-drawer" aria-hidden="true">
+    <div class="whatif-drawer-head">
+      <div>
+        <span class="v4-kicker">WHAT-IF LABORATUVARI</span>
+        <h3>Mikro-İklim &amp; Senaryo Simülatörü</h3>
       </div>
+      <button type="button" id="whatif-drawer-close" class="v4-btn">✕</button>
+    </div>
+    <div id="whatif-container" class="whatif-body"></div>
+  </div>
 
-      <div class="ai-drawer-section">
-        <div class="card-head-row">
-          <span class="card-kicker">TEK DOKUNUŞLU HASSASİYET ÖNAYARLARI</span>
+  <!-- System Diagnostics Modal -->
+  <div id="diag-modal" class="cities-modal-backdrop" aria-hidden="true">
+    <div class="v4-panel diag-modal-card">
+      <div class="cities-modal-head">
+        <div>
+          <span class="v4-kicker">SİSTEM TELEMETRİSİ &amp; TANILAMA</span>
+          <h3>Sistem &amp; Doğrulama Tanısı</h3>
         </div>
-        <div class="whatif-presets">
-          <button type="button" class="glass-pill-btn btn-xs wi-preset-btn" data-preset="cold">🌡️ Sıcaklık -3°C</button>
-          <button type="button" class="glass-pill-btn btn-xs wi-preset-btn" data-preset="humid">💧 Nem +%15</button>
-          <button type="button" class="glass-pill-btn btn-xs wi-preset-btn" data-preset="windy">💨 Rüzgar +20 km/sa</button>
-          <button type="button" class="glass-pill-btn btn-xs wi-preset-btn" data-preset="reset">🔄 Canlıya Sıfırla</button>
-        </div>
-        <div id="whatif-container"></div>
+        <button type="button" id="diag-modal-close" class="v4-btn">✕</button>
+      </div>
+      <div class="diag-rows">
+        <div class="diag-row"><span>APK Çekirdeği (Native VersionCode)</span><strong id="diag-apk-code">--</strong></div>
+        <div class="diag-row"><span>Aktif Arayüz (OTA Build)</span><strong id="diag-ota-build">--</strong></div>
+        <div class="diag-row"><span>Donanım Barometre Sensörü</span><strong id="diag-baro-sensor">--</strong></div>
+        <div class="diag-row"><span>Son Konum Senkronizasyonu</span><strong id="diag-loc-sync">--</strong></div>
+        <div class="diag-row"><span>Son 24s Model vs. İstasyon Sapması (MAE)</span><strong id="diag-mae">--</strong></div>
       </div>
     </div>
-  </aside>
+  </div>
 
-  <!-- System & Verification Diagnostics Modal (Opened via ⚙️ Tools Popover) -->
-  <aside id="diag-modal" class="ai-drawer-backdrop" aria-hidden="true">
-    <div class="glass-card ai-drawer-panel">
-      <div class="ai-drawer-head">
-        <div class="ai-brand-row">
-          <span class="ai-fab-orb sm">🩺</span>
-          <div>
-            <span class="card-kicker">TELEMETRİ VE SİSTEM BÜTÜNLÜĞÜ</span>
-            <h3>Sistem &amp; Doğrulama Tanısı</h3>
-          </div>
+  <!-- Optional Gemini AI Key Modal -->
+  <div id="gemini-key-modal" class="cities-modal-backdrop" aria-hidden="true">
+    <div class="v4-panel diag-modal-card">
+      <div class="cities-modal-head">
+        <div>
+          <span class="v4-kicker">GELİŞMİŞ GEMİNİ AI RAFİNASYONU</span>
+          <h3>Gemini API Anahtarı (İsteğe Bağlı)</h3>
         </div>
-        <button type="button" id="diag-modal-close" class="glass-pill-btn icon-only">✕</button>
+        <button type="button" id="gemini-key-close" class="v4-btn">✕</button>
       </div>
-
-      <div class="ai-drawer-section">
-        <div class="diag-list" id="diag-metrics-list">
-          <div class="diag-row">
-            <span class="diag-label">APK Çekirdeği (Native VersionCode)</span>
-            <strong class="diag-value" id="diag-apk-code">--</strong>
-          </div>
-          <div class="diag-row">
-            <span class="diag-label">Aktif Arayüz (OTA Build)</span>
-            <strong class="diag-value" id="diag-ota-build">--</strong>
-          </div>
-          <div class="diag-row">
-            <span class="diag-label">Donanım Barometre Sensörü</span>
-            <strong class="diag-value" id="diag-baro-sensor">Yok</strong>
-          </div>
-          <div class="diag-row">
-            <span class="diag-label">Son Konum Senkronizasyonu</span>
-            <strong class="diag-value" id="diag-loc-sync">--</strong>
-          </div>
-          <div class="diag-row">
-            <span class="diag-label">Son 24s Model vs. İstasyon Sapması</span>
-            <strong class="diag-value" id="diag-mae">--</strong>
-          </div>
-        </div>
+      <p class="v4-sub-tag" style="margin:6px 0 12px;line-height:1.45;">
+        Gemini Atmos, anahtar girmeden yerel fizik motoruyla anlık eylem önerisi üretir. İsterseniz Google AI Studio API anahtarınızı yalnızca bu cihazda saklayarak Gemini Flash ile zenginleştirilmiş özetler alabilirsiniz.
+      </p>
+      <input type="password" id="gemini-key-input" class="glass-input" placeholder="AIzaSy... (boş bırakılırsa yerel motor kullanılır)" autocomplete="off" />
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+        <button type="button" id="gemini-key-clear" class="v4-btn">Anahtarı Sil</button>
+        <button type="button" id="gemini-key-save" class="v4-btn v4-btn-accent">Kaydet &amp; Uygula</button>
       </div>
     </div>
-  </aside>
+  </div>
 
   <script src="./app.bundle.js"></script>
 </body>

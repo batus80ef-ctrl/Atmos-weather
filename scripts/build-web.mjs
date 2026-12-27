@@ -18,7 +18,7 @@ await build({
   format: 'iife',
   platform: 'browser',
   target: ['es2020'],
-  minify: false,
+  minify: true,
   banner: {
     js: `window.__ATMOS_BUILD__ = ${JSON.stringify({ version, buildNumber, builtAt })};`
   },

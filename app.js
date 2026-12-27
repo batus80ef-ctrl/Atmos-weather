@@ -10,6 +10,18 @@ import {
   searchLocations,
   clamp
 } from './services/weatherService.js';
+import { weatherFusionService } from './services/weatherFusionService.js';
+import {
+  buildGeminiStructuredPayload,
+  synthesizeActionAdvice,
+  generateGeminiActionSummary,
+  getSavedGeminiApiKey,
+  setSavedGeminiApiKey
+} from './services/geminiAdvisorService.js';
+import { pluginRegistry } from './plugins/pluginRegistry.js';
+import { AirQualityPlugin } from './plugins/AirQualityPlugin.js';
+import { AstronomyPlugin } from './plugins/AstronomyPlugin.js';
+import { SmartCommutePlugin } from './plugins/SmartCommutePlugin.js';
 import {
   runAIForecastAnalysis,
   SENTINEL_PRESET_RULES,
@@ -19,6 +31,9 @@ import { findHistoricalClimateTwin } from './engine/historicalAnalog.js';
 import { analyzeRouteMeteorology } from './engine/routeMeteorology.js';
 import { computeCelestialState } from './engine/atmosphericPhysics.js';
 import { AtmosphereRenderer } from './visuals/AtmosphereRenderer.js';
+import { ThreeAtmosphereScene } from './visuals/ThreeAtmosphereScene.js';
+import { ThreeWeatherGlobe } from './visuals/ThreeWeatherGlobe.js';
+import { resolveQualityPreset, QUALITY_PRESETS } from './services/qualityProfile.js';
 import { WindyRadarMap } from './visuals/WindyRadarMap.js';
 import { WhatIfSimulator } from './components/WhatIfSimulator.js';
 import { DashboardUI, hideAllChartTooltips } from './ui/dashboard.js';
@@ -211,6 +226,11 @@ function closeTopOverlayFromBack() {
     if (radarMap) radarMap.inspectedPoint = null;
     return true;
   }
+  const fSheet = document.getElementById('forecast-sheet');
+  if (fSheet?.classList.contains('open')) {
+    setForecastSheetOpen(false);
+    return true;
+  }
   const wiDrawer = document.getElementById('whatif-drawer');
   if (wiDrawer?.classList.contains('open')) {
     wiDrawer.classList.remove('open');
@@ -221,6 +241,12 @@ function closeTopOverlayFromBack() {
   if (diagModal?.classList.contains('open')) {
     diagModal.classList.remove('open');
     diagModal.setAttribute('aria-hidden', 'true');
+    return true;
+  }
+  const geminiModal = document.getElementById('gemini-key-modal');
+  if (geminiModal?.classList.contains('open')) {
+    geminiModal.classList.remove('open');
+    geminiModal.setAttribute('aria-hidden', 'true');
     return true;
   }
   const citiesDrawer = document.getElementById('cities-drawer');
@@ -235,7 +261,18 @@ function closeTopOverlayFromBack() {
 const ui = new DashboardUI();
 let atmosphere = null;
 let radarMap = null;
+let weatherGlobe = null;
+let radarViewMode = 'map';
 let whatIf = null;
+
+// Register v2.0 Built-in Modular Plugins
+pluginRegistry
+  .register(AirQualityPlugin)
+  .register(AstronomyPlugin)
+  .register(SmartCommutePlugin);
+if (typeof window !== 'undefined') {
+  window.__ATMOS_PLUGINS__ = pluginRegistry;
+}
 
 function formatSafeMarkdown(text) {
   return String(text)
@@ -337,6 +374,24 @@ function syncVisualsAtOffset(offset) {
 
   safeRun('headerMetricsImmediate', () => ui.renderHeaderMetrics(state.analysis, state.bundle, offset));
 
+  // Instant structured Gemini advice + plugin sync on timeline scrub
+  safeRun('geminiActionImmediate', () => {
+    const payload = buildGeminiStructuredPayload(state.analysis, state.bundle, offset);
+    const advice = synthesizeActionAdvice(payload);
+    ui.renderGeminiHeroSummary(advice);
+  });
+  safeRun('pluginsRenderImmediate', () => {
+    const pContainer = document.getElementById('plugins-container');
+    if (pContainer) {
+      pluginRegistry.renderAll(pContainer, { analysis: state.analysis, bundle: state.bundle, offset, ui });
+    }
+    const cntEl = document.getElementById('plugins-active-count');
+    if (cntEl) {
+      const enabledCount = pluginRegistry.listPlugins().filter((p) => p.enabled).length;
+      cntEl.textContent = `${enabledCount} Eklenti Aktif`;
+    }
+  });
+
   // Highlight active hour card
   safeRun('hourCardHighlight', () => {
     document.querySelectorAll('.hour-card').forEach((el) => {
@@ -389,6 +444,20 @@ function syncVisualsAtOffset(offset) {
     });
   }
 
+  if (weatherGlobe) {
+    safeRun('globeUpdate', () => {
+      weatherGlobe.updateWeatherData({
+        lat: state.location.latitude,
+        lon: state.location.longitude,
+        tempC: ens.temperature_2m[idx],
+        windKmh: ens.wind_speed_10m[idx],
+        windDirDeg: ens.wind_direction_10m[idx],
+        cloudPct: ens.cloud_cover[idx],
+        precipMm: ens.precipitation[idx]
+      });
+    });
+  }
+
   safeRun('synopticDelta', () => updateSynopticDeltaDisplay(idx, false));
 
   const lbl = document.getElementById('timeline-label');
@@ -408,6 +477,34 @@ function renderAllSections() {
   renderActiveTabCanvases();
 }
 
+function previewAtmosphereAtOffset(offset) {
+  if (!state.analysis || !state.bundle || !atmosphere) return;
+  const idx = clamp(state.analysis.nowIdx + offset, 0, state.analysis.ensemble.times.length - 1);
+  const ens = state.analysis.ensemble;
+  const sim = state.analysis.simRows[idx] || state.analysis.curSim;
+  const cel = computeCelestialState(ens.times[idx], state.bundle.latitude, state.bundle.longitude);
+  atmosphere.updateState({
+    sunAltDeg: cel.sunAltDeg,
+    sunAzDeg: cel.sunAzDeg,
+    moonAltDeg: cel.moonAltDeg,
+    phaseFrac: cel.phaseFrac,
+    cloudLow: ens.cloud_cover_low[idx],
+    cloudMid: ens.cloud_cover_mid[idx],
+    cloudHigh: ens.cloud_cover_high[idx],
+    windKmh: ens.wind_speed_10m[idx],
+    windDirDeg: ens.wind_direction_10m[idx],
+    precipMm: ens.precipitation[idx],
+    snowFraction: sim.snowFraction ?? 0,
+    crystalType: sim.crystalMorphology?.type || '',
+    netSnowDepthCm: sim.netSnowDepthCm ?? 0,
+    visibilityM: ens.visibility[idx],
+    cape: ens.cape[idx],
+    tempC: ens.temperature_2m[idx],
+    elevationM: ens.targetElevation,
+    inversion: state.analysis.sounding.surfaceInversion
+  });
+}
+
 function renderActiveTabCanvases() {
   if (!state.analysis) return;
   const tab = state.activeTab;
@@ -416,12 +513,17 @@ function renderActiveTabCanvases() {
     safeRun('renderHeaderMetrics', () => ui.renderHeaderMetrics(state.analysis, state.bundle, state.timelineOffset));
     if (state.dirtyTabs.overview) {
       safeRun('hourlyAndDailyStrips', () => {
-        ui.renderHourlyAndDailyStrips(state.analysis, state.timelineOffset, (off) => {
-          state.timelineOffset = off;
-          const slider = document.getElementById('timeline-slider');
-          if (slider) slider.value = String(off);
-          syncVisualsAtOffset(off);
-        });
+        ui.renderHourlyAndDailyStrips(
+          state.analysis,
+          state.timelineOffset,
+          (off) => {
+            state.timelineOffset = off;
+            const slider = document.getElementById('timeline-slider');
+            if (slider) slider.value = String(off);
+            syncVisualsAtOffset(off);
+          },
+          (hoverOff) => previewAtmosphereAtOffset(hoverOff)
+        );
       });
       safeRun('atmosphereGauges', () => ui.renderAtmosphereGauges(state.analysis, state.bundle));
       safeRun('snowAndBriefing', () => ui.renderSnowAndBriefing(state.analysis));
@@ -430,13 +532,21 @@ function renderActiveTabCanvases() {
       state.dirtyTabs.overview = false;
     }
     safeRun('nowcast60m', () => ui.renderNowcast60m(state.analysis, state.timelineOffset));
-    safeRun('hourlyScrubCanvas', () => ui.renderHourlyScrubCanvas(state.analysis, state.timelineOffset, (off) => jumpToTimelineOffset(off)));
+    safeRun('hourlyScrubCanvas', () =>
+      ui.renderHourlyScrubCanvas(
+        state.analysis,
+        state.timelineOffset,
+        (off) => jumpToTimelineOffset(off),
+        (hoverOff) => previewAtmosphereAtOffset(hoverOff)
+      )
+    );
   } else if (tab === 'radar') {
     if (state.dirtyTabs.radar) {
       safeRun('timelineBookmarks', () => ui.renderTimelineBookmarks(state.analysis.criticalBookmarks, (off) => jumpToTimelineOffset(off)));
       state.dirtyTabs.radar = false;
     }
-    if (radarMap) safeRun('radarResize', () => radarMap.resize());
+    if (radarMap && radarViewMode === 'map') safeRun('radarResize', () => radarMap.resize());
+    if (weatherGlobe && radarViewMode === 'globe') safeRun('globeResize', () => weatherGlobe.resize());
   } else if (tab === 'atmosphere') {
     if (state.experienceMode === 'standard') {
       safeRun('standardAtmosphereCards', () => ui.renderStandardAtmosphereCards(state.analysis, state.bundle));
@@ -490,9 +600,27 @@ function renderActiveTabCanvases() {
   }
 }
 
+function setForecastSheetOpen(open) {
+  const sheet = document.getElementById('forecast-sheet');
+  if (!sheet) return;
+  if (open) {
+    sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (state.analysis) {
+      requestAnimationFrame(() => renderActiveTabCanvases());
+    }
+  }
+}
+
 function switchTab(tabName) {
   hideAllChartTooltips();
   state.activeTab = tabName || 'overview';
+  if (state.activeTab !== 'overview') {
+    setForecastSheetOpen(false);
+  }
+  const toggleBtn = document.getElementById('forecast-sheet-toggle');
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('hidden', state.activeTab !== 'overview');
+  }
   document.querySelectorAll('.seg-tab').forEach((btn) => {
     const active = btn.dataset.tab === state.activeTab;
     btn.classList.toggle('active', active);
@@ -502,9 +630,21 @@ function switchTab(tabName) {
     panel.classList.toggle('active', panel.id === `tab-${state.activeTab}`);
   });
   if (radarMap) {
-    radarMap.setTabActive(state.activeTab === 'radar');
+    radarMap.setTabActive(state.activeTab === 'radar' && radarViewMode === 'map');
   }
-  requestAnimationFrame(() => renderActiveTabCanvases());
+  if (weatherGlobe) {
+    weatherGlobe.setActive(state.activeTab === 'radar' && radarViewMode === 'globe');
+  }
+  if (atmosphere && typeof atmosphere.setCameraPreset === 'function') {
+    atmosphere.setCameraPreset(state.activeTab);
+  }
+  requestAnimationFrame(() => {
+    renderActiveTabCanvases();
+    if (state.activeTab === 'route' && ui?._routeMiniMap) {
+      ui._routeMiniMap.invalidateSize({ animate: false });
+      setTimeout(() => ui?._routeMiniMap?.invalidateSize({ animate: false }), 160);
+    }
+  });
 }
 
 async function refreshSavedCitiesDrawer() {
@@ -665,7 +805,7 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
     safeRun('radarSetCenter', () => radarMap.setCenter(lat, lon, state.location.name));
   }
 
-  const bundle = await fetchMultiModelWeather(lat, lon, {
+  const bundle = await weatherFusionService.fetchFusedWeather(lat, lon, {
     elevationHint,
     mode: state.experienceMode,
     onRevalidated: (freshBundle) => {
@@ -697,6 +837,17 @@ async function loadLocation(lat, lon, name = null, elevationHint = null) {
   renderAllSections();
   safeRun('confirmBootSuccess', tryConfirmBootSuccess);
   safeRun('syncAndroidHomeWidget', syncAndroidHomeWidget);
+
+  // If user configured a Gemini API key, asynchronously refine the Hero summary via Gemini 2.5 Flash
+  if (getSavedGeminiApiKey() && state.analysis && state.bundle) {
+    generateGeminiActionSummary(state.analysis, state.bundle, state.timelineOffset)
+      .then((refined) => {
+        if (state.location.latitude === lat && state.location.longitude === lon && refined) {
+          safeRun('geminiLiveUpdate', () => ui.renderGeminiHeroSummary(refined));
+        }
+      })
+      .catch(() => {});
+  }
 
   // Isolated non-blocking METAR ground truth + topographic filter
   fetchNearestMetar(lat, lon, bundle.elevation)
@@ -782,10 +933,62 @@ function setupUIEvents() {
     });
   });
 
-  // iOS Segmented Control Tabs
+  // iOS Segmented Control Tabs + Overview Mini-Radar shortcut + 7/10-Day toggle + Bento Spotlight Tilt
   document.querySelectorAll('.seg-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
+
+  document.getElementById('overview-open-radar-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    switchTab('radar');
+  });
+  document.getElementById('overview-radar-card')?.addEventListener('click', () => {
+    switchTab('radar');
+  });
+
+  document.querySelectorAll('.daily-span-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.daily-span-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      ui.setDailySpanDays(Number(btn.dataset.days));
+      if (state.analysis) {
+        ui.renderHourlyAndDailyStrips(
+          state.analysis,
+          state.timelineOffset,
+          (off) => jumpToTimelineOffset(off),
+          (hoverOff) => previewAtmosphereAtOffset(hoverOff)
+        );
+      }
+    });
+  });
+
+  // GPU-accelerated hover spotlight & subtle 3D tilt on desktop Bento cards
+  if (typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches) {
+    let tiltRaf = null;
+    document.addEventListener('pointermove', (e) => {
+      if (document.body.classList.contains('reduced-motion')) return;
+      const card = e.target?.closest?.('.bento-card, .plugin-card');
+      if (!card) return;
+      if (tiltRaf) cancelAnimationFrame(tiltRaf);
+      tiltRaf = requestAnimationFrame(() => {
+        const rect = card.getBoundingClientRect();
+        if (rect.width < 40 || rect.height < 40) return;
+        const x = ((e.clientX - rect.left) / rect.width) * 100;
+        const y = ((e.clientY - rect.top) / rect.height) * 100;
+        card.style.setProperty('--spot-x', `${x.toFixed(1)}%`);
+        card.style.setProperty('--spot-y', `${y.toFixed(1)}%`);
+        const rx = ((y - 50) / 50) * -1.4;
+        const ry = ((x - 50) / 50) * 1.4;
+        card.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+      });
+    }, { passive: true });
+    document.addEventListener('pointerout', (e) => {
+      const card = e.target?.closest?.('.bento-card, .plugin-card');
+      if (card && !card.contains(e.relatedTarget)) {
+        card.style.transform = '';
+      }
+    }, { passive: true });
+  }
 
   // Saved Cities Drawer (Apple Weather list)
   const citiesDrawer = document.getElementById('cities-drawer');
@@ -1165,6 +1368,27 @@ function setupUIEvents() {
     triggerOTACheck(true);
   });
 
+  // Editorial Inline Bento Scroll & Sky Immersion Mode
+  document.getElementById('forecast-sheet-toggle')?.addEventListener('click', () => {
+    setForecastSheetOpen(true);
+  });
+  document.getElementById('ed-glance-open-sheet')?.addEventListener('click', () => setForecastSheetOpen(true));
+  const skyImmBtn = document.getElementById('sky-immersion-btn');
+  skyImmBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const next = !document.body.classList.contains('sky-immersion');
+    document.body.classList.toggle('sky-immersion', next);
+    skyImmBtn.classList.toggle('active', next);
+    skyImmBtn.setAttribute('aria-pressed', String(next));
+  });
+  document.addEventListener('click', (e) => {
+    if (document.body.classList.contains('sky-immersion') && !e.target.closest('.editorial-topbar')) {
+      document.body.classList.remove('sky-immersion');
+      skyImmBtn?.classList.remove('active');
+      skyImmBtn?.setAttribute('aria-pressed', 'false');
+    }
+  });
+
   // Eco / Pause animations
   const ecoBtn = document.getElementById('eco-pause-btn');
   if (ecoBtn) {
@@ -1177,6 +1401,120 @@ function setupUIEvents() {
       toolsPopover?.classList.remove('open');
     });
   }
+
+  // 3D WebGL Quality Mode selector (Auto / Yüksek / Mobil Dengeli / Performans)
+  const qBtn = document.getElementById('quality-mode-btn');
+  function applyQualityModeUI(mode, effectivePreset = null) {
+    const rmMode = getAppState().reducedMotion || 'auto';
+    const resolved = effectivePreset || resolveQualityPreset(mode, rmMode);
+    if (atmosphere && typeof atmosphere.setQualityPreset === 'function') {
+      atmosphere.setQualityPreset(resolved, mode === 'auto' ? 'auto' : 'manual');
+    }
+    if (weatherGlobe && typeof weatherGlobe.setQualityPreset === 'function') {
+      weatherGlobe.setQualityPreset(resolved);
+    }
+    if (qBtn) {
+      const modeName = mode === 'auto' ? `Oto (${resolved.shortLabel})` : resolved.shortLabel;
+      qBtn.textContent = `🎨 3D Kalite: ${modeName}`;
+    }
+  }
+  applyQualityModeUI(getAppState().qualityMode || 'auto');
+  qBtn?.addEventListener('click', () => {
+    const order = ['auto', 'high', 'balanced', 'performance'];
+    const cur = getAppState().qualityMode || 'auto';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    setAppState({ qualityMode: next });
+    applyQualityModeUI(next);
+    toolsPopover?.classList.remove('open');
+  });
+
+  // Radar View Switcher (Leaflet Map vs 3D Weather Globe)
+  const globeBtn = document.getElementById('radar-view-globe-btn');
+  const mapBtn = document.getElementById('radar-view-map-btn');
+  function setRadarViewMode(nextMode) {
+    radarViewMode = nextMode === 'globe' ? 'globe' : 'map';
+    const wrapEl = document.querySelector('#sec-map .map-canvas-wrap');
+    const globeHost = document.getElementById('three-globe-host');
+    const leafletEl = document.getElementById('leaflet-map');
+    const windyEl = document.getElementById('windy-map-canvas');
+    globeBtn?.classList.toggle('active', radarViewMode === 'globe');
+    mapBtn?.classList.toggle('active', radarViewMode === 'map');
+    wrapEl?.classList.toggle('globe-mode', radarViewMode === 'globe');
+    globeHost?.classList.toggle('hidden', radarViewMode !== 'globe');
+    leafletEl?.classList.toggle('hidden', radarViewMode === 'globe');
+    windyEl?.classList.toggle('hidden', radarViewMode === 'globe');
+    if (weatherGlobe) weatherGlobe.setActive(state.activeTab === 'radar' && radarViewMode === 'globe');
+    if (radarMap) {
+      radarMap.setTabActive(state.activeTab === 'radar' && radarViewMode === 'map');
+      if (radarViewMode === 'map') radarMap.resize();
+    }
+  }
+  globeBtn?.addEventListener('click', () => setRadarViewMode('globe'));
+  mapBtn?.addEventListener('click', () => setRadarViewMode('map'));
+
+  // Reduced Motion (Azaltılmış Hareket) toggle
+  const rmBtn = document.getElementById('reduced-motion-btn');
+  function syncReducedMotionUI(rmMode) {
+    if (atmosphere) atmosphere.setReducedMotion(rmMode);
+    if (rmBtn) {
+      const label = rmMode === 'on' ? 'Açık' : rmMode === 'off' ? 'Kapalı' : 'Oto';
+      rmBtn.textContent = `🎞️ Azaltılmış Hareket: ${label}`;
+      rmBtn.classList.toggle('active', rmMode === 'on');
+    }
+  }
+  syncReducedMotionUI(getAppState().reducedMotion || 'auto');
+  rmBtn?.addEventListener('click', () => {
+    const cur = getAppState().reducedMotion || 'auto';
+    const next = cur === 'auto' ? 'on' : cur === 'on' ? 'off' : 'auto';
+    setAppState({ reducedMotion: next });
+    syncReducedMotionUI(next);
+    toolsPopover?.classList.remove('open');
+  });
+
+  // Optional Gemini API Key Modal
+  const gKeyBtn = document.getElementById('gemini-key-btn');
+  const gKeyModal = document.getElementById('gemini-key-modal');
+  const gKeyClose = document.getElementById('gemini-key-close');
+  const gKeyInput = document.getElementById('gemini-key-input');
+  const gKeySave = document.getElementById('gemini-key-save');
+  const gKeyClear = document.getElementById('gemini-key-clear');
+
+  gKeyBtn?.addEventListener('click', () => {
+    toolsPopover?.classList.remove('open');
+    if (gKeyInput) gKeyInput.value = getSavedGeminiApiKey();
+    if (gKeyModal) {
+      gKeyModal.classList.add('open');
+      gKeyModal.setAttribute('aria-hidden', 'false');
+      pushModalHistory('gemini-key-modal');
+    }
+  });
+  gKeyClose?.addEventListener('click', () => {
+    gKeyModal?.classList.remove('open');
+    gKeyModal?.setAttribute('aria-hidden', 'true');
+  });
+  gKeyModal?.addEventListener('click', (e) => {
+    if (e.target === gKeyModal) {
+      gKeyModal.classList.remove('open');
+      gKeyModal.setAttribute('aria-hidden', 'true');
+    }
+  });
+  gKeySave?.addEventListener('click', async () => {
+    setSavedGeminiApiKey(gKeyInput?.value || '');
+    gKeyModal?.classList.remove('open');
+    gKeyModal?.setAttribute('aria-hidden', 'true');
+    if (state.analysis && state.bundle) {
+      const refined = await generateGeminiActionSummary(state.analysis, state.bundle, state.timelineOffset);
+      ui.renderGeminiHeroSummary(refined);
+    }
+  });
+  gKeyClear?.addEventListener('click', () => {
+    setSavedGeminiApiKey('');
+    if (gKeyInput) gKeyInput.value = '';
+    if (state.analysis && state.bundle) {
+      const local = synthesizeActionAdvice(buildGeminiStructuredPayload(state.analysis, state.bundle, state.timelineOffset));
+      ui.renderGeminiHeroSummary(local);
+    }
+  });
 
   // Search autocomplete + Android visualViewport virtual-keyboard lock & dropdown sizing
   const searchInp = document.getElementById('location-search-input');
@@ -1529,11 +1867,32 @@ async function boot() {
   });
 
   safeRun('initAtmosphere', () => {
-    atmosphere = new AtmosphereRenderer(
+    const initialPreset = resolveQualityPreset(hydrated.qualityMode || 'auto', hydrated.reducedMotion || 'auto');
+    atmosphere = new ThreeAtmosphereScene(
       document.getElementById('atmosphere-canvas'),
-      document.getElementById('atmosphere-webgl-canvas')
+      document.getElementById('atmosphere-webgl-canvas'),
+      {
+        qualityPreset: initialPreset,
+        reducedMotion: hydrated.reducedMotion || 'auto',
+        onQualityChange: (preset) => {
+          const qb = document.getElementById('quality-mode-btn');
+          const qm = getAppState().qualityMode || 'auto';
+          if (qb) qb.textContent = `🎨 3D Kalite: ${qm === 'auto' ? `Oto (${preset.shortLabel})` : preset.shortLabel}`;
+        },
+        onDegraded: (reason) => {
+          console.info('[ThreeAtmosphereScene] 2D graceful fallback active:', reason);
+        }
+      }
     );
     atmosphere.start();
+  });
+
+  safeRun('initWeatherGlobe', () => {
+    const globePreset = resolveQualityPreset(hydrated.qualityMode || 'auto', hydrated.reducedMotion || 'auto');
+    weatherGlobe = new ThreeWeatherGlobe(document.getElementById('three-globe-host'), {
+      qualityPreset: globePreset,
+      onSelectLocation: (lat, lon, cityName, elev) => loadLocation(lat, lon, cityName, elev)
+    });
   });
 
   const hoverHud = document.getElementById('map-hover-hud');
